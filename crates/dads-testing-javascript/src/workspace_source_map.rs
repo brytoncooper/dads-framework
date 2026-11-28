@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use crate::workspace::{is_javascript_path, workspace_relative_path};
 
 const COMPILED_DIR_PREFIXES: &[&str] = &["dist/", "build/", "out/", "esm/", "cjs/", "lib/"];
+const COMPILED_FORMAT_SUBDIRS: &[&str] =
+    &["esm/", "cjs/", "mjs/", "modern/", "legacy/", "types/", "lib/"];
 const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 const EXPORT_CONDITIONS: &[&str] = &["import", "default", "module", "node", "require", "types"];
 
@@ -169,6 +171,16 @@ fn extract_condition_target(value: &Value) -> Option<String> {
         Value::String(s) => Some(s.clone()),
         Value::Array(items) => items.iter().find_map(extract_condition_target),
         Value::Object(map) => {
+            // Prefer any condition that already points directly into `src/` (e.g. `source`,
+            // `development`, or framework-specific custom conditions like `@tanstack/custom-condition`).
+            for v in map.values() {
+                if let Some(found) = extract_condition_target(v) {
+                    let trimmed = found.trim_start_matches("./");
+                    if trimmed.starts_with("src/") && !path_is_in_compiled_output(trimmed) {
+                        return Some(found);
+                    }
+                }
+            }
             for cond in EXPORT_CONDITIONS {
                 if let Some(v) = map.get(*cond)
                     && let Some(found) = extract_condition_target(v)
@@ -218,17 +230,25 @@ fn map_target_to_source(canonical_root: &Path, pkg_dir: &str, raw_target: &str) 
         .iter()
         .find_map(|prefix| trimmed.strip_prefix(prefix))
         .unwrap_or(trimmed);
-    let stem = strip_js_or_dts_extension(stripped);
-    for candidate_rel in [
-        format!("src/{stem}"),
-        format!("src/{stem}/index"),
-        stem.to_owned(),
-        format!("{stem}/index"),
-    ] {
-        for ext in SOURCE_EXTENSIONS {
-            let candidate = pkg_base.join(format!("{candidate_rel}.{ext}"));
-            if let Some(found) = check_existing_source(canonical_root, &candidate) {
-                return Some(found);
+    let mut stems = vec![strip_js_or_dts_extension(stripped)];
+    if let Some(nested) = COMPILED_FORMAT_SUBDIRS
+        .iter()
+        .find_map(|sub| stripped.strip_prefix(sub))
+    {
+        stems.push(strip_js_or_dts_extension(nested));
+    }
+    for stem in stems {
+        for candidate_rel in [
+            format!("src/{stem}"),
+            format!("src/{stem}/index"),
+            stem.to_owned(),
+            format!("{stem}/index"),
+        ] {
+            for ext in SOURCE_EXTENSIONS {
+                let candidate = pkg_base.join(format!("{candidate_rel}.{ext}"));
+                if let Some(found) = check_existing_source(canonical_root, &candidate) {
+                    return Some(found);
+                }
             }
         }
     }

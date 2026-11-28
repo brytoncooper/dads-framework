@@ -134,3 +134,65 @@ fn auto_jest_narrowing_extracts_static_setup_files_and_fails_closed_on_dynamic()
     let _ = remove_dir_all(&root);
     Ok(())
 }
+
+#[test]
+fn project_json_merges_sibling_package_json_scripts() -> Result<(), Box<dyn std::error::Error>> {
+    let root = temp_ws("nx-sibling-pkg-scripts")?;
+    create_dir_all(root.join("packages/shared"))?;
+    write(
+        root.join("dads.testing.json"),
+        r#"{
+  "schemaVersion": 1,
+  "workspace": {
+    "root": ".",
+    "discover": {
+      "projectFiles": ["packages/*/project.json"],
+      "targetTemplates": [
+        {
+          "target": "test",
+          "kind": "test",
+          "when": { "hasTarget": "test" },
+          "execution": { "executable": "npx", "args": ["nx", "run", "{project}:test"] },
+          "impact": { "mode": "reachability", "paths": [] }
+        },
+        {
+          "target": "lint",
+          "kind": "lint",
+          "when": { "hasTarget": "lint" },
+          "execution": { "executable": "npx", "args": ["nx", "run", "{project}:lint"] },
+          "impact": { "mode": "project", "paths": [] }
+        }
+      ]
+    }
+  }
+}"#,
+    )?;
+    write(
+        root.join("packages/shared/project.json"),
+        r#"{ "name": "@acme/shared", "targets": { "lint": {} } }"#,
+    )?;
+    write(
+        root.join("packages/shared/package.json"),
+        r#"{ "name": "@acme/shared", "scripts": { "test": "vitest" } }"#,
+    )?;
+
+    let req = NativeRequest {
+        schema_version: PROTOCOL_SCHEMA_VERSION,
+        operation: Operation::ExpandManifest,
+        workspace_root: root.to_string_lossy().into_owned(),
+        ..NativeRequest::default()
+    };
+    let resp = execute_request_with_graph(req, None);
+    assert!(resp.ok, "{resp:?}");
+    let out = resp
+        .result
+        .and_then(|r| r.manifest)
+        .ok_or("expected expanded manifest")?;
+    let tasks = out["tasks"].as_array().ok_or("expected tasks array")?;
+    let ids: Vec<&str> = tasks.iter().filter_map(|t| t["id"].as_str()).collect();
+    assert!(ids.contains(&"acme-shared:lint"), "tasks: {ids:?}");
+    assert!(ids.contains(&"acme-shared:test"), "tasks: {ids:?}");
+
+    let _ = remove_dir_all(&root);
+    Ok(())
+}

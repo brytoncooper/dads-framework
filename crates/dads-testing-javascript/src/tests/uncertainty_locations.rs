@@ -157,5 +157,67 @@ fn file_level_uncertainties_have_no_location() {
 
 #[test]
 fn located_facts_declare_their_own_frontend_version() {
-    assert_eq!(JavaScriptFrontend.frontend_version(), 22);
+    assert_eq!(JavaScriptFrontend.frontend_version(), 23);
+}
+
+#[test]
+fn workspace_source_map_resolves_nested_format_subdirs_and_custom_src_conditions() {
+    use crate::workspace_source_map::WorkspaceSourceMap;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let root = std::env::temp_dir().join(format!("dads-src-map-{nanos}"));
+    let shared = root.join("packages/shared");
+    let query = root.join("packages/query-core");
+    std::fs::create_dir_all(shared.join("src/utils")).expect("mkdir shared");
+    std::fs::create_dir_all(query.join("src")).expect("mkdir query");
+    std::fs::write(shared.join("src/index.ts"), "export const a = 1;").expect("write");
+    std::fs::write(shared.join("src/utils/index.ts"), "export const b = 2;").expect("write");
+    std::fs::write(query.join("src/index.ts"), "export const q = 3;").expect("write");
+    std::fs::write(
+        shared.join("package.json"),
+        r#"{
+          "name": "@acme/shared",
+          "exports": {
+            ".": { "import": { "default": "./dist/esm/index.js" } },
+            "./utils": { "require": { "default": "./dist/cjs/utils/index.js" } }
+          }
+        }"#,
+    )
+    .expect("write shared pkg");
+    std::fs::write(
+        query.join("package.json"),
+        r#"{
+          "name": "@acme/query-core",
+          "exports": {
+            ".": {
+              "@acme/custom": "./src/index.ts",
+              "import": { "default": "./build/modern/index.js" }
+            }
+          }
+        }"#,
+    )
+    .expect("write query pkg");
+
+    let canonical = root.canonicalize().expect("canonical");
+    let files = vec![
+        "packages/shared/package.json".to_owned(),
+        "packages/query-core/package.json".to_owned(),
+    ];
+    let map = WorkspaceSourceMap::build(&root, Some(&canonical), &files);
+    assert_eq!(
+        map.resolve_specifier("@acme/shared").as_deref(),
+        Some("packages/shared/src/index.ts")
+    );
+    assert_eq!(
+        map.resolve_specifier("@acme/shared/utils").as_deref(),
+        Some("packages/shared/src/utils/index.ts")
+    );
+    assert_eq!(
+        map.resolve_specifier("@acme/query-core").as_deref(),
+        Some("packages/query-core/src/index.ts")
+    );
+    let _ = remove_dir_all(&root);
 }

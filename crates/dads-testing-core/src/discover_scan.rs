@@ -62,13 +62,23 @@ pub(crate) fn discover_projects(
         for extra_rel in &files[1..] {
             if let Ok(extra) = parse_project_file(&workspace_root.join(extra_rel), extra_rel, &root)
             {
-                let mut deps: BTreeSet<String> =
-                    project.fallback_dependencies.into_iter().collect();
-                deps.extend(extra.fallback_dependencies);
-                project.fallback_dependencies = deps.into_iter().collect();
-                if project.targets.is_empty() {
-                    project.targets = extra.targets;
-                }
+                merge_extra_project(&mut project, extra);
+            }
+        }
+        let has_sibling_pkg = files
+            .iter()
+            .any(|f| f == "package.json" || f.ends_with("/package.json"));
+        if primary_rel.ends_with("project.json") && !has_sibling_pkg {
+            let sibling_rel = if root == "." {
+                "package.json".to_owned()
+            } else {
+                format!("{root}/package.json")
+            };
+            let sibling_path = workspace_root.join(&sibling_rel);
+            if sibling_path.is_file()
+                && let Ok(extra) = parse_project_file(&sibling_path, &sibling_rel, &root)
+            {
+                merge_extra_project(&mut project, extra);
             }
         }
         projects.push(project);
@@ -79,6 +89,15 @@ pub(crate) fn discover_projects(
             .then_with(|| left.root.cmp(&right.root))
     });
     Ok(projects)
+}
+
+fn merge_extra_project(project: &mut DiscoveredProject, extra: DiscoveredProject) {
+    let mut deps: BTreeSet<String> = std::mem::take(&mut project.fallback_dependencies)
+        .into_iter()
+        .collect();
+    deps.extend(extra.fallback_dependencies);
+    project.fallback_dependencies = deps.into_iter().collect();
+    project.targets.extend(extra.targets);
 }
 
 fn walk_matching_files(

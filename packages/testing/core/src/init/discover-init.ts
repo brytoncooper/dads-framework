@@ -212,6 +212,7 @@ function buildSafeIgnorePaths(projectDirs: readonly string[]): readonly string[]
     ".cursor/**",
     "**/.storybook/**",
     "**/*.stories.*",
+    "**/eslint.config.*",
     "**/*.md",
     "**/*.mdx",
   );
@@ -268,7 +269,7 @@ function autoNarrowingFlags(
   usesJest: boolean,
   rootVitest: RootVitestConfig,
 ): { readonly autoVitestNarrowing?: boolean; readonly autoJestNarrowing?: boolean } {
-  if (target !== "test") return {};
+  if (target !== "test" && target !== "test:unit" && target !== "test:lib") return {};
   return {
     ...(usesVitest && !rootVitest.dynamicSetupFiles ? { autoVitestNarrowing: true } : {}),
     ...(usesJest ? { autoJestNarrowing: true } : {}),

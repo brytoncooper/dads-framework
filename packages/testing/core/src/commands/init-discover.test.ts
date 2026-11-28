@@ -108,7 +108,7 @@ describe("dad-test init --discover", () => {
       "pureFactories: React.forwardRef, React.memo, createContext, cva, defineStore, mysqlTable, pgTable, sqliteTable, v.*, z.*",
     );
     expect(stdout).toContain(
-      "ignorePaths: docs/**, .github/**, .agents/**, .claude/**, .cursor/**, **/.storybook/**, **/*.stories.*, **/*.md, **/*.mdx",
+      "ignorePaths: docs/**, .github/**, .agents/**, .claude/**, .cursor/**, **/.storybook/**, **/*.stories.*, **/eslint.config.*, **/*.md, **/*.mdx",
     );
     expect(stdout).toContain("setupFiles: test/setup-a.ts, test/setup-b.ts");
     expect(stdout).toContain("sql.migrationRoots: db/drizzle, db/migrations, migrations");
@@ -127,6 +127,7 @@ describe("dad-test init --discover", () => {
           ".cursor/**",
           "**/.storybook/**",
           "**/*.stories.*",
+          "**/eslint.config.*",
           "**/*.md",
           "**/*.mdx",
         ],

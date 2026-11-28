@@ -123,9 +123,10 @@ fn expand_templates(
                 &template.impact.paths,
                 project,
             );
-            let exclude_integration_tiers = template.target == "test"
-                && (project.targets.contains("test:integration")
-                    || project.targets.contains("test:e2e"));
+            let exclude_integration_tiers =
+                matches!(template.target.as_str(), "test" | "test:unit" | "test:lib")
+                    && (project.targets.contains("test:integration")
+                        || project.targets.contains("test:e2e"));
             let is_jest_project = template.auto_jest_narrowing
                 && has_project_jest_config(workspace_root, &project.root);
             if is_jest_project {

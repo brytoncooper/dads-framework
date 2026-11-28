@@ -315,8 +315,17 @@ function readScannedProject(
 ): { readonly valid: boolean; readonly project: ScannedProject } {
   const slash = relFile.lastIndexOf("/");
   const root = slash === -1 ? "." : relFile.slice(0, slash);
-  const { valid, targets } = readDeclaredTargetNames(join(workspaceRoot, relFile));
-  return { valid, project: { root, targets } };
+  const primary = readDeclaredTargetNames(join(workspaceRoot, relFile));
+  if (!primary.valid) return { valid: false, project: { root, targets: primary.targets } };
+  const merged = new Set<string>(primary.targets);
+  if (relFile === "project.json" || relFile.endsWith("/project.json")) {
+    const siblingPath = root === "." ? join(workspaceRoot, "package.json") : join(workspaceRoot, root, "package.json");
+    const sibling = readDeclaredTargetNames(siblingPath);
+    if (sibling.valid) {
+      for (const target of sibling.targets) merged.add(target);
+    }
+  }
+  return { valid: true, project: { root, targets: merged } };
 }
 
 function readDeclaredTargetNames(filePath: string): {

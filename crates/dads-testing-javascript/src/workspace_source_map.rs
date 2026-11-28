@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 use crate::workspace::{is_javascript_path, workspace_relative_path};
 
 const COMPILED_DIR_PREFIXES: &[&str] = &["dist/", "build/", "out/", "esm/", "cjs/", "lib/"];
-const COMPILED_FORMAT_SUBDIRS: &[&str] =
-    &["esm/", "cjs/", "mjs/", "modern/", "legacy/", "types/", "lib/"];
+const COMPILED_FORMAT_SUBDIRS: &[&str] = &[
+    "esm/", "cjs/", "mjs/", "modern/", "legacy/", "types/", "lib/", "main/", "module/",
+];
 const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 const EXPORT_CONDITIONS: &[&str] = &["import", "default", "module", "node", "require", "types"];
 

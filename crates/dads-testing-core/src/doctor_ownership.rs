@@ -203,7 +203,11 @@ pub(crate) fn is_integration_task(task: &DeclaredTask) -> bool {
 }
 
 fn is_doctor_test_file(rel: &str) -> bool {
-    if !is_standard_test_path(rel) {
+    const EXTS: &[&str] = &["ts", "tsx", "js", "jsx", "mts", "mjs", "cts", "cjs"];
+    let has_test_suffix = rel.rsplit_once('.').is_some_and(|(stem, ext)| {
+        EXTS.contains(&ext) && (stem.ends_with(".test") || stem.ends_with(".spec"))
+    });
+    if !has_test_suffix {
         return false;
     }
     // Skip fixture directories and build artifacts.

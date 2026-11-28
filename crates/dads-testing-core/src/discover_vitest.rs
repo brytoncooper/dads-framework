@@ -93,6 +93,14 @@ pub(crate) fn apply_auto_vitest_narrowing(
         ".test.tsx".to_owned(),
         ".spec.ts".to_owned(),
         ".spec.tsx".to_owned(),
+        ".test.js".to_owned(),
+        ".test.jsx".to_owned(),
+        ".spec.js".to_owned(),
+        ".spec.jsx".to_owned(),
+        ".test.mjs".to_owned(),
+        ".test.cjs".to_owned(),
+        ".spec.mjs".to_owned(),
+        ".spec.cjs".to_owned(),
     ];
     let default_excludes =
         if exclude_integration_tiers || inspection.tiers.excludes_integration_tiers {

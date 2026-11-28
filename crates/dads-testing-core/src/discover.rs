@@ -102,8 +102,16 @@ fn expand_templates(
     let mut tasks = Vec::new();
     let mut optional_dep_tasks = BTreeSet::new();
     for project in discovered_by_id.values() {
+        let has_primary_test_task = discover.target_templates.iter().any(|t| {
+            t.target == "test" && matches_project(project, &t.when, workspace_root)
+        });
         for template in &discover.target_templates {
             if !matches_project(project, &template.when, workspace_root) {
+                continue;
+            }
+            if has_primary_test_task
+                && matches!(template.target.as_str(), "test:unit" | "test:lib")
+            {
                 continue;
             }
             let id = format!("{}:{}", project.id, template.target);

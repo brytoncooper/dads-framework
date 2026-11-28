@@ -157,7 +157,7 @@ fn file_level_uncertainties_have_no_location() {
 
 #[test]
 fn located_facts_declare_their_own_frontend_version() {
-    assert_eq!(JavaScriptFrontend.frontend_version(), 23);
+    assert_eq!(JavaScriptFrontend.frontend_version(), 24);
 }
 
 #[test]

@@ -6,7 +6,11 @@ import type {
 import type { PostgresQuery } from "../postgres-types.js";
 import { readLinearPath } from "./compile-linear-check.js";
 import { compileLinearBatchBranch } from "./compile-linear-batch.js";
-import { compileSharedPointCheck } from "./compile-shared-point-check.js";
+import {
+  compileSharedLookup,
+  compileSharedPointCheck,
+  SHARED_POLICY_BYTE_THRESHOLD,
+} from "./compile-shared-point-check.js";
 import { compileReversePermission } from "./compile-reverse-policy.js";
 import { analyzePermissionCycles, type PermissionCyclePlan } from "./permission-cycles.js";
 import {
@@ -57,7 +61,7 @@ export function compilePostgresCheck(
     entity: request.resource.type,
   };
   const expression = compileForwardPermission(context, resource, request.permission);
-  if (Buffer.byteLength(expression) > 16 * 1024 || countRecursiveClauses(expression) > 6)
+  if (Buffer.byteLength(expression) > SHARED_POLICY_BYTE_THRESHOLD || countRecursiveClauses(expression) > 6)
     return compileSharedPointCheck(model, namespace, request);
   return Object.freeze({
     kind: "check",
@@ -133,7 +137,7 @@ function shouldUseSharedBatchBranch(
     { type: "i.resource_kind", id: "i.resource_id", entity: resourceType },
     permission,
   );
-  return Buffer.byteLength(probeSql) > 16 * 1024 || countRecursiveClauses(probeSql) > 6;
+  return Buffer.byteLength(probeSql) > SHARED_POLICY_BYTE_THRESHOLD || countRecursiveClauses(probeSql) > 6;
 }
 
 function compileBatchBranch(
@@ -202,6 +206,9 @@ export function compilePostgresLookup(
     request.permission,
     new Set(),
   );
+  if (Buffer.byteLength(allowedResourceIds) > SHARED_POLICY_BYTE_THRESHOLD) {
+    return compileSharedLookup(model, namespace, request);
+  }
   // Keep the recursive work table on the outer side of each indexed hop.
   // Flattening the LATERAL probe can scan the namespace once per iteration.
   return Object.freeze({

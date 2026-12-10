@@ -5,6 +5,7 @@ import type {
   NormalizedResourceLookup,
 } from "./policy-model.js";
 import { compileReverseExpressionQuery, compileReversePermission } from "./compile-reverse-policy.js";
+import { SHARED_POLICY_BYTE_THRESHOLD } from "./compile-shared-point-check.js";
 import type { PostgresAccessFilter, ValidatedPostgresFilterInput } from "./compile-filter.js";
 import {
   directSubjectReachability,
@@ -97,9 +98,11 @@ export function buildPostgresResolveFilterPlan(
     (branch, index) =>
       `SELECT ${String(index)} AS branch, allowed_resource.resource_id FROM (${branch.innerSql}) allowed_resource`,
   );
+  const text = `${withKeyword} ${reachCte} ${tagged.join(" UNION ALL ")}`;
+  if (Buffer.byteLength(text) > SHARED_POLICY_BYTE_THRESHOLD) return undefined;
   return {
     query: {
-      text: `${withKeyword} ${reachCte} ${tagged.join(" UNION ALL ")}`,
+      text,
       values: builder.values,
     },
     branches: branches.map(({ kind, column }) => ({ kind, column })),

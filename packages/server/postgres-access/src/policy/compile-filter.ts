@@ -8,6 +8,7 @@ import type {
 } from "./policy-model.js";
 import { deriveAutoScopeColumns } from "./column-relations.js";
 import { compileReverseExpressionQuery, compileReversePermission } from "./compile-reverse-policy.js";
+import { compileSharedFilter, SHARED_POLICY_BYTE_THRESHOLD } from "./compile-shared-point-check.js";
 import {
   directSubjectReachability,
   type LazySqlParam,
@@ -155,7 +156,9 @@ export function compilePostgresFilter(
         definition.expression,
       );
       if (scopedSql !== undefined) {
-        return Object.freeze({ sql: scopedSql, values: builder.values });
+        return Buffer.byteLength(scopedSql) > SHARED_POLICY_BYTE_THRESHOLD
+          ? compileSharedFilter(model, namespace, request, options)
+          : Object.freeze({ sql: scopedSql, values: builder.values });
       }
     }
   }
@@ -169,6 +172,9 @@ export function compilePostgresFilter(
     new Set(),
     { deduplicate: false },
   );
+  if (Buffer.byteLength(allowedResourceIds) > SHARED_POLICY_BYTE_THRESHOLD) {
+    return compileSharedFilter(model, namespace, request, options);
+  }
   return Object.freeze({
     sql: wrapSemiJoin(options.idColumn, allowedResourceIds),
     values: builder.values,

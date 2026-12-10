@@ -6,6 +6,7 @@ import type {
 } from "./policy-model.js";
 import type { PostgresValue } from "../postgres-types.js";
 import { findColumnRelation } from "./column-relations.js";
+import type { SubjectReachabilityScope } from "./expression-sharing.js";
 
 /** The single relationship table every compiled policy statement reads. */
 export const TUPLES = "dad_authorization_relationship";
@@ -244,6 +245,28 @@ function columnRelationDirectBranches(
     .join("");
 }
 
+function directSubjectMatchCondition(
+  subjectKind: string,
+  subjectId: string,
+  builder: QueryBuilder | undefined,
+  scope: SubjectReachabilityScope | undefined,
+): { readonly directPredicate: string; readonly directRelParam: string | undefined } {
+  if (scope === undefined || builder === undefined) {
+    return {
+      directPredicate: `((direct_tuple.subject_is_wildcard = false AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ${subjectId}) OR (direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ''))`,
+      directRelParam: undefined,
+    };
+  }
+  const directRelParam = builder.value([...scope.directRelations]);
+  const concrete = `(direct_tuple.subject_is_wildcard = false AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ${subjectId} AND direct_tuple.relation = ANY(${directRelParam}::text[]))`;
+  if (scope.wildcardRelations.length === 0) {
+    return { directPredicate: concrete, directRelParam };
+  }
+  const wildcardParam = builder.value([...scope.wildcardRelations]);
+  const wildcard = `(direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = '' AND direct_tuple.relation = ANY(${wildcardParam}::text[]))`;
+  return { directPredicate: `(${concrete} OR ${wildcard})`, directRelParam };
+}
+
 /** Reach all non-expired direct and wildcard tuples for a subject (no userset recursion). */
 export function directSubjectReachability(
   namespace: string,
@@ -251,15 +274,17 @@ export function directSubjectReachability(
   subjectId: string,
   columnRelations?: readonly CompiledColumnRelation[],
   builder?: QueryBuilder,
+  scope?: SubjectReachabilityScope,
 ): string {
   const columnBranches = columnRelationDirectBranches(columnRelations, builder, subjectKind, subjectId);
+  const { directPredicate } = directSubjectMatchCondition(subjectKind, subjectId, builder, scope);
   return `subject_reachable(resource_kind, resource_id, relation) AS (
       SELECT direct_tuple.resource_kind, direct_tuple.resource_id, direct_tuple.relation
       FROM ${TUPLES} direct_tuple
       WHERE direct_tuple.namespace = ${namespace}
         AND direct_tuple.subject_relation = ''
         AND ${notExpired("direct_tuple")}
-        AND ((direct_tuple.subject_is_wildcard = false AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ${subjectId}) OR (direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ''))${columnBranches}
+        AND ${directPredicate}${columnBranches}
     )`;
 }
 
@@ -270,15 +295,23 @@ export function subjectReachability(
   subjectId: string,
   columnRelations?: readonly CompiledColumnRelation[],
   builder?: QueryBuilder,
+  scope?: SubjectReachabilityScope,
 ): string {
   const columnBranches = columnRelationDirectBranches(columnRelations, builder, subjectKind, subjectId);
+  const { directPredicate, directRelParam } = directSubjectMatchCondition(subjectKind, subjectId, builder, scope);
+  const parentRelFilter =
+    directRelParam === undefined ? "" : `\n          AND tuple.relation = ANY(${directRelParam}::text[])`;
+  const usersetFilter =
+    scope !== undefined && builder !== undefined && scope.usersetRelations.length > 0
+      ? `\n      WHERE child_relation.relation = ANY(${builder.value([...scope.usersetRelations])}::text[])`
+      : "";
   return `subject_reachable(resource_kind, resource_id, relation) AS (
       SELECT direct_tuple.resource_kind, direct_tuple.resource_id, direct_tuple.relation
       FROM ${TUPLES} direct_tuple
       WHERE direct_tuple.namespace = ${namespace}
         AND direct_tuple.subject_relation = ''
         AND ${notExpired("direct_tuple")}
-        AND ((direct_tuple.subject_is_wildcard = false AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ${subjectId}) OR (direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ''))${columnBranches}
+        AND ${directPredicate}${columnBranches}
       UNION
       SELECT parent.resource_kind, parent.resource_id, parent.relation
       FROM subject_reachable child_relation
@@ -290,10 +323,10 @@ export function subjectReachability(
           AND tuple.subject_id = child_relation.resource_id
           AND tuple.subject_relation = child_relation.relation
           AND tuple.subject_is_wildcard = false
-          AND tuple.subject_relation <> ''
+          AND tuple.subject_relation <> ''${parentRelFilter}
           AND ${notExpired("tuple")}
         OFFSET 0
-      ) parent
+      ) parent${usersetFilter}
     )`;
 }
 

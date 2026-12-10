@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AuthorizationModelDefinition, CompiledPermissionExpression } from "./policy-model.js";
 import {
+  buildSubjectReachabilityScope,
   canonicalExpressionKey,
   canSubjectReachRelation,
+  collectReferencedRelationsForPermission,
   computeRelationSubjectReachability,
   flattenAssociative,
 } from "./expression-sharing.js";
@@ -181,6 +183,20 @@ describe("expression-sharing helpers", () => {
     expect(canSubjectReachRelation(reachability, "org", "device_only", "device")).toBe(true);
     expect(canSubjectReachRelation(reachability, "org", "undeclared", "user")).toBe(true);
     expect(canSubjectReachRelation(reachability, "org", "device_only", undefined)).toBe(true);
+  });
+
+  it("scopes subject_reachable to referenced relations, matching wildcards, and declared usersets", () => {
+    const model = createDeepDiamondModel();
+    const deviceRefs = collectReferencedRelationsForPermission(model, "leaf", "device_view");
+    const deviceScope = buildSubjectReachabilityScope(model, deviceRefs, "device");
+    expect(deviceScope.usersetRelations).toEqual(["member"]);
+    expect(deviceScope.directRelations).toEqual(["device_only", "member"]);
+    expect(deviceScope.wildcardRelations).toEqual([]);
+
+    const userRefs = collectReferencedRelationsForPermission(model, "org", "read_a");
+    const userScope = buildSubjectReachabilityScope(model, userRefs, "user");
+    expect(userScope.wildcardRelations).toEqual(["viewer"]);
+    expect(userScope.usersetRelations).toEqual(["member"]);
   });
 });
 

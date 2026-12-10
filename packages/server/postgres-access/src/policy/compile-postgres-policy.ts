@@ -13,6 +13,7 @@ import {
 } from "./compile-shared-point-check.js";
 import { compileReversePermission } from "./compile-reverse-policy.js";
 import { analyzePermissionCycles, type PermissionCyclePlan } from "./permission-cycles.js";
+import { buildSubjectReachabilityScope, collectReferencedRelationsForPermission } from "./expression-sharing.js";
 import {
   compileForwardPermission,
   countRecursiveClauses,
@@ -209,11 +210,16 @@ export function compilePostgresLookup(
   if (Buffer.byteLength(allowedResourceIds) > SHARED_POLICY_BYTE_THRESHOLD) {
     return compileSharedLookup(model, namespace, request);
   }
+  const scope = buildSubjectReachabilityScope(
+    model,
+    collectReferencedRelationsForPermission(model, request.resourceType, request.permission),
+    request.subject.type,
+  );
   // Keep the recursive work table on the outer side of each indexed hop.
   // Flattening the LATERAL probe can scan the namespace once per iteration.
   return Object.freeze({
     kind: "lookup",
-    text: `WITH RECURSIVE ${subjectReachability(namespaceSql(), subject.type, subject.id, model.columnRelations, builder)} SELECT DISTINCT allowed_resource.resource_id FROM (${allowedResourceIds}) allowed_resource ORDER BY allowed_resource.resource_id`,
+    text: `WITH RECURSIVE ${subjectReachability(namespaceSql(), subject.type, subject.id, model.columnRelations, builder, scope)} SELECT DISTINCT allowed_resource.resource_id FROM (${allowedResourceIds}) allowed_resource ORDER BY allowed_resource.resource_id`,
     values: builder.values,
   });
 }

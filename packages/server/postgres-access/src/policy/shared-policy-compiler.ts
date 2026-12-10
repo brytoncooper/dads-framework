@@ -34,6 +34,7 @@ import {
  */
 export class SharedPolicyCompiler {
   readonly queries: string[] = [];
+  readonly referencedRelations = new Set<string>();
   readonly #compiled = new Map<string, string | null>();
   readonly #permissions = new Map<string, string | null>();
   readonly #literals = new Map<string, string>();
@@ -198,6 +199,7 @@ export class SharedPolicyCompiler {
     if (!canSubjectReachRelation(this.reachability, entity, relationName, this.subjectEntity)) {
       return null;
     }
+    this.referencedRelations.add(relationName);
     const relation = this.literal(relationName);
     return this.#pushCte(`SELECT resource_kind, resource_id FROM subject_reachable WHERE relation = ${relation}`);
   }
@@ -243,6 +245,7 @@ export class SharedPolicyCompiler {
     const cacheKey = `${entity}\u0000rs:${relations.join(",")}`;
     const cached = this.#compiled.get(cacheKey);
     if (cached !== undefined) return cached;
+    for (const name of relations) this.referencedRelations.add(name);
     const placeholders = relations.map((name) => this.literal(name));
     const alias = this.#pushCte(
       `SELECT resource_kind, resource_id FROM subject_reachable WHERE relation IN (${placeholders.join(", ")})`,

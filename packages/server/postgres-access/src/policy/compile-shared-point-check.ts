@@ -6,7 +6,7 @@ import type {
   NormalizedResourceLookup,
 } from "./policy-model.js";
 import { analyzePermissionCycles } from "./permission-cycles.js";
-import { computeRelationSubjectReachability } from "./expression-sharing.js";
+import { buildSubjectReachabilityScope, computeRelationSubjectReachability } from "./expression-sharing.js";
 import { SharedPolicyCompiler } from "./shared-policy-compiler.js";
 import {
   directSubjectReachability,
@@ -159,15 +159,24 @@ function compileSharedPointPlan(
   );
   const allowed = compiler.permission(binding.resourceEntity, binding.permission);
   if (allowed === null) return null;
-  const usesUsersets = modelHasUsersetTargets(model);
+  const scope = buildSubjectReachabilityScope(model, compiler.referencedRelations, binding.subjectEntity);
+  const usesUsersets = modelHasUsersetTargets(model) && scope.usersetRelations.length > 0;
   const reachable = usesUsersets
-    ? subjectReachability(binding.namespace(), binding.subjectKind, binding.subjectId, model.columnRelations, builder)
+    ? subjectReachability(
+        binding.namespace(),
+        binding.subjectKind,
+        binding.subjectId,
+        model.columnRelations,
+        builder,
+        scope,
+      )
     : directSubjectReachability(
         binding.namespace(),
         binding.subjectKind,
         binding.subjectId,
         model.columnRelations,
         builder,
+        scope,
       );
   const withKeyword = usesUsersets || builder.hasRecursive ? "WITH RECURSIVE" : "WITH";
   return {

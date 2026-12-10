@@ -4,6 +4,15 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.6] - 2026-12-10
+
+### Changed
+
+- **`@dads-framework/postgres-access` SQL compiler performance on large multi-party ReBAC schemas:**
+  - Deduplicated structurally identical sub-expressions (with associative flattening, through-target deduplication, relation-set `IN (...)` batching, and literal `$N` reuse) into shared CTEs.
+  - Added CTE-shared fallback (`> 16 KB`) to `lookupResources()`, `compileFilter()`, and `resolveFilter()` alongside `check()`, plus compile-time subject-type reachability pruning.
+  - Scoped `subject_reachable` direct/wildcard rows to relations referenced by the query and constrained recursive userset expansion to declared `subject-set` relations, eliminating unrelated wildcard scans and lateral probes (30×–90× faster execution on deep wildcard-heavy policies while maintaining 100% live SpiceDB parity).
+
 ## [@dads-framework/testing 0.9.3] - 2026-11-26
 
 Independent precision patch release of `@dads-framework/testing` and its five `@dads-framework/testing-native-*` packages (framework packages remain at `0.6.5`).

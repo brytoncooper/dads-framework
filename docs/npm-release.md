@@ -7,7 +7,7 @@ The **Prepare npm release artifacts** workflow on the public repository builds, 
 The workflow accepts a `scope` input so `@dads-framework/testing` and its five platform binary packages can ship independently without republishing untouched framework packages:
 
 - **`testing` (6 packages):** `@dads-framework/testing` plus the five `@dads-framework/testing-native-*` packages, versioned by `packages/testing/core/package.json` (currently `0.7.0`). Wave 1 is the five native binary packages; Wave 2 is `@dads-framework/testing`.
-- **`all` (24 packages):** All 18 framework packages (versioned by root `package.json`, currently `0.6.5`) plus the 6 testing packages (versioned by `packages/testing/core/package.json`).
+- **`all` (24 packages):** All 18 framework packages (versioned by root `package.json`, currently `0.6.6`) plus the 6 testing packages (versioned by `packages/testing/core/package.json`).
 
 ## Prepare and verify the release
 

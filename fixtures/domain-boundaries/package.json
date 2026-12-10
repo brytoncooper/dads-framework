@@ -1,10 +1,10 @@
 {
   "name": "@dads-fixture/domain-boundaries",
-  "version": "0.6.5",
+  "version": "0.6.6",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@dads-framework/core": "0.6.5"
+    "@dads-framework/core": "0.6.6"
   },
   "devDependencies": {
     "vitest": "~4.1.0"

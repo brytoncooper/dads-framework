@@ -1,8 +1,12 @@
 import { bindQueryTemplate, deriveQueryTemplate, type QueryTemplate } from "./query-template.js";
 import type { QueryTemplateAdapter, TemplateSlots } from "./query-template.js";
 
-/** Default number of distinct query shapes retained per operation and policy. */
-export const DEFAULT_TEMPLATE_CACHE_CAPACITY = 512;
+/**
+ * Default number of distinct query shapes retained per operation and policy.
+ * A miss compiles twice, so the bound sits well above a large schema's working
+ * set (hundreds of permissions times a few subject types) to avoid thrashing.
+ */
+export const DEFAULT_TEMPLATE_CACHE_CAPACITY = 2_048;
 
 export type TemplateCacheStats = {
   /** Template derivations, each compiling the query twice with sentinels. */

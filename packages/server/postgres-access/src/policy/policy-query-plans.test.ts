@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { model as parityModel } from "../../test-support/parity-world.js";
 import { layeredModel } from "../../test-support/layered-world.js";
+import { makeChain } from "../../test-support/benchmark-chain.js";
 import { compileAccessPolicy } from "../compile-access-policy.js";
 import { compileLinearCheck } from "./compile-linear-check.js";
 import { compilePostgresFilter, validatePostgresFilterQuery } from "./compile-filter.js";
@@ -12,6 +13,7 @@ import { buildPostgresResolveFilterPlan } from "./resolve-filter.js";
 const policies = [
   ["parity", compileAccessPolicy(parityModel).model],
   ["layered", compileAccessPolicy(layeredModel).model],
+  ["linear chain", compileAccessPolicy(makeChain(6, 1, "usersets").model).model],
 ] as const;
 
 // Ids collide with type, relation, and placeholder text, and with each other,
@@ -135,5 +137,31 @@ describe.each(policies)("PolicyQueryPlans on the %s model", (_, model) => {
     expect(plans.filters.stats.derivations).toBeLessThanOrEqual(shapes);
     expect(plans.filters.stats.directCompilations).toBe(0);
     expect(plans.resolvePlans.stats.directCompilations).toBe(0);
+  });
+});
+
+describe("PolicyQueryPlans coverage", () => {
+  it("exercises defined linear checks and resolve plans, not only absent ones", () => {
+    let linear = 0;
+    let resolved = 0;
+    for (const [, model] of policies) {
+      const plans = new PolicyQueryPlans(model);
+      for (const { entity, permission } of identities(model)) {
+        const subject = { type: "user", id: "u" };
+        const check = { subject, resource: { type: entity, id: "r" }, permission };
+        if (plans.linearCheck("ns", check) !== undefined) linear += 1;
+        for (const scopeColumns of [{ a: "d.a_id" }, { parent: "d.parent_id" }]) {
+          const validated = validatePostgresFilterQuery(
+            { subject, resourceType: entity, idColumn: "d.id", scopeColumns },
+            model,
+          );
+          const request = { subject, resourceType: entity, permission };
+          if (plans.resolvePlan("ns", request, validated) !== undefined) resolved += 1;
+        }
+      }
+      expect(plans.linearChecks.stats.directCompilations).toBe(0);
+    }
+    expect(linear).toBeGreaterThan(0);
+    expect(resolved).toBeGreaterThan(0);
   });
 });

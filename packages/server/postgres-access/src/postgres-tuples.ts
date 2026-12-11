@@ -17,10 +17,7 @@ import { readTupleColumn } from "./postgres-response.js";
 type Execute = (query: PostgresQuery) => Promise<readonly PostgresRow[]>;
 type ExactFilter = Required<Pick<RelationshipFilter, "resourceType" | "resourceId" | "relation">>;
 
-const tupleFilter =
-  "namespace = $1 AND resource_kind = $2 AND ($3::text IS NULL OR resource_id = $3) AND ($4::text IS NULL OR relation = $4)";
-const subjectFilter =
-  "($5::text IS NULL OR subject_kind = $5) AND ($6::text IS NULL OR (CASE WHEN subject_is_wildcard THEN '*' ELSE subject_id END) = $6) AND ($7::text IS NULL OR subject_relation = $7)";
+const exactTupleFilter = "namespace = $1 AND resource_kind = $2 AND resource_id = $3 AND relation = $4";
 const notExpiredTuple = "(expires_at IS NULL OR expires_at > now())";
 const relationshipPrimaryKey =
   "(namespace, resource_kind, resource_id, relation, subject_kind, subject_id, subject_relation, subject_is_wildcard)";
@@ -82,14 +79,10 @@ export class PostgresTuples {
         throw columnBackedMutationError(columnRel);
       }
     }
+    const where = deleteFilterConditions(this.namespace, filter);
     await this.execute({
-      text: `DELETE FROM ${RELATIONSHIP_TABLE} WHERE ${tupleFilter} AND ${subjectFilter}`,
-      values: [
-        ...this.#resourceFilter(filter),
-        filter.subject?.type ?? null,
-        filter.subject?.id || null,
-        filter.subject?.relation || null,
-      ],
+      text: `DELETE FROM ${RELATIONSHIP_TABLE} WHERE ${where.conditions.join(" AND ")}`,
+      values: where.values,
     });
   }
 
@@ -104,8 +97,8 @@ export class PostgresTuples {
       return rows.length > 0;
     }
     const rows = await this.execute({
-      text: `SELECT 1 FROM ${RELATIONSHIP_TABLE} WHERE ${tupleFilter} AND ${notExpiredTuple} LIMIT 1`,
-      values: this.#resourceFilter(filter),
+      text: `SELECT 1 FROM ${RELATIONSHIP_TABLE} WHERE ${exactTupleFilter} AND ${notExpiredTuple} LIMIT 1`,
+      values: this.#exactResourceFilter(filter),
     });
     return rows.length > 0;
   }
@@ -125,9 +118,9 @@ export class PostgresTuples {
     }
     const rows = await this.execute({
       text: `SELECT subject_kind, CASE WHEN subject_is_wildcard THEN '*' ELSE subject_id END AS subject_id, subject_relation
-        FROM ${RELATIONSHIP_TABLE} WHERE ${tupleFilter} AND ${notExpiredTuple}
+        FROM ${RELATIONSHIP_TABLE} WHERE ${exactTupleFilter} AND ${notExpiredTuple}
         ORDER BY subject_kind, subject_id, subject_relation`,
-      values: this.#resourceFilter({
+      values: this.#exactResourceFilter({
         resourceType: query.resource.type,
         resourceId: query.resource.id,
         relation: query.relation,
@@ -143,9 +136,9 @@ export class PostgresTuples {
     });
   }
 
-  #resourceFilter(filter: RelationshipFilter): (string | null)[] {
-    if (filter.resourceType === "") throw new Error("Postgres authorization requires a resource type");
-    return [this.namespace, filter.resourceType, filter.resourceId || null, filter.relation || null];
+  #exactResourceFilter(filter: ExactFilter): string[] {
+    requireResourceType(filter.resourceType);
+    return [this.namespace, filter.resourceType, filter.resourceId, filter.relation];
   }
 
   #validateWrite(write: RelationshipWrite): RelationshipWrite {
@@ -197,6 +190,45 @@ function columnBackedMutationError(columnRel: CompiledColumnRelation): Error {
   return new Error(
     `Relation ${columnRel.entity}#${columnRel.relation} is column-backed by ${columnRel.table}.${columnRel.targetIdColumn}; update the application table directly`,
   );
+}
+
+type FilterConditions = { readonly conditions: readonly string[]; readonly values: (string | boolean)[] };
+
+/**
+ * Only the fields a filter names become conditions, each a plain column
+ * equality, so the planner can use the primary key or the subject lookup
+ * index. Empty identifiers mean "any", and a "*" subject id means the
+ * wildcard row (stored as subject_id '' with subject_is_wildcard true).
+ */
+function deleteFilterConditions(namespace: string, filter: RelationshipFilter): FilterConditions {
+  requireResourceType(filter.resourceType);
+  const conditions: string[] = [];
+  const values: (string | boolean)[] = [];
+  const equal = (column: string, value: string | boolean): void => {
+    values.push(value);
+    conditions.push(`${column} = $${values.length}`);
+  };
+  equal("namespace", namespace);
+  equal("resource_kind", filter.resourceType);
+  if (filter.resourceId) equal("resource_id", filter.resourceId);
+  if (filter.relation) equal("relation", filter.relation);
+  const subject = filter.subject;
+  if (subject !== undefined) {
+    equal("subject_kind", subject.type);
+    if (subject.id === "*") {
+      equal("subject_is_wildcard", true);
+      equal("subject_id", "");
+    } else if (subject.id) {
+      equal("subject_is_wildcard", false);
+      equal("subject_id", subject.id);
+    }
+    if (subject.relation) equal("subject_relation", subject.relation);
+  }
+  return { conditions, values };
+}
+
+function requireResourceType(resourceType: string): void {
+  if (resourceType === "") throw new Error("Postgres authorization requires a resource type");
 }
 
 function requireExact(resourceId: string, relation: string): void {

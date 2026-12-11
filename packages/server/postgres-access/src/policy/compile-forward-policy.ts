@@ -8,7 +8,6 @@ import { compileRecursiveForwardCheck } from "./compile-recursive-policy.js";
 import { findColumnRelation } from "./column-relations.js";
 import {
   compiledRelationCheck,
-  isPolymorphicRelation,
   type LazySqlParam,
   notExpired,
   permissionIdentity,
@@ -103,9 +102,7 @@ function compileForwardExpression(
       context.namespace,
       context.subject.type,
       context.subject.id,
-      resource.entity,
-      resource.type,
-      resource.id,
+      { entity: resource.entity, kind: resource.type, id: resource.id },
       expression.relation,
     );
   }
@@ -141,10 +138,9 @@ function compileThrough(
     return `EXISTS (SELECT 1 FROM ${columnRel.table} ${throughAlias} WHERE (${resource.type})::text = ${entitySql}::text AND ${throughAlias}.${columnRel.idColumn}::text = (${resource.id})::text AND ${throughAlias}.${columnRel.targetIdColumn} IS NOT NULL AND (${child}) OFFSET 0)`;
   }
   const namespace = context.namespace();
-  const polymorphic = isPolymorphicRelation(context.model, resource.entity, expression.relation);
   const relationSql = builder.value(expression.relation);
   const throughAlias = builder.throughAlias();
-  const branchSql = compileArrowTargetBranches(context, throughAlias, targets, polymorphic);
+  const branchSql = compileArrowTargetBranches(context, throughAlias, targets);
   // OFFSET 0 keeps each arrow a correlated subplan. Pulling arrows up
   // into semijoins can repeatedly execute the nested membership query.
   return `EXISTS (SELECT 1 FROM ${TUPLES} ${throughAlias} WHERE ${throughAlias}.namespace = ${namespace} AND ${throughAlias}.resource_kind = ${resource.type} AND ${throughAlias}.resource_id = ${resource.id} AND ${throughAlias}.relation = ${relationSql} AND ${throughAlias}.subject_is_wildcard = false AND ${throughAlias}.subject_relation = '' AND ${notExpired(throughAlias)} AND (${branchSql}) OFFSET 0)`;
@@ -177,11 +173,10 @@ function compileThroughAll(
     return `(EXISTS (SELECT 1 FROM ${columnRel.table} ${existsAlias} WHERE ${match(existsAlias)}) AND NOT EXISTS (SELECT 1 FROM ${columnRel.table} ${checkAlias} WHERE ${match(checkAlias)} AND NOT (${child}) OFFSET 0))`;
   }
   const namespace = context.namespace();
-  const polymorphic = isPolymorphicRelation(context.model, resource.entity, expression.relation);
   const relationSql = builder.value(expression.relation);
   const existsAlias = builder.throughAlias();
   const checkAlias = builder.throughAlias();
-  const branchSql = compileArrowTargetBranches(context, checkAlias, targets, polymorphic);
+  const branchSql = compileArrowTargetBranches(context, checkAlias, targets);
   const parentMatch = (alias: string) =>
     `${alias}.namespace = ${namespace} AND ${alias}.resource_kind = ${resource.type} AND ${alias}.resource_id = ${resource.id} AND ${alias}.relation = ${relationSql} AND ${alias}.subject_is_wildcard = false AND ${alias}.subject_relation = '' AND ${notExpired(alias)}`;
   return `(EXISTS (SELECT 1 FROM ${TUPLES} ${existsAlias} WHERE ${parentMatch(existsAlias)}) AND NOT EXISTS (SELECT 1 FROM ${TUPLES} ${checkAlias} WHERE ${parentMatch(checkAlias)} AND NOT (${branchSql}) OFFSET 0))`;
@@ -191,8 +186,9 @@ function compileArrowTargetBranches(
   context: ForwardContext,
   tupleAlias: string,
   targets: readonly CompiledArrowTarget[],
-  polymorphic: boolean,
 ): string {
+  // Arrows follow only declared target kinds (Lean `tgt.entity == sk`), so
+  // every branch is guarded and each hop's kind is exactly `target.entity`.
   const branches = targets.map((target) => {
     const related: SqlReference = {
       type: `${tupleAlias}.subject_kind`,
@@ -200,7 +196,6 @@ function compileArrowTargetBranches(
       entity: target.entity,
     };
     const child = compileForwardPermission(context, related, target.permission);
-    if (!polymorphic && targets.length === 1) return child;
     const targetKindSql = context.builder.value(target.entity);
     return `(${tupleAlias}.subject_kind = ${targetKindSql} AND (${child}))`;
   });

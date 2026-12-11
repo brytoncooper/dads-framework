@@ -97,8 +97,11 @@ export function compilePostgresCheckMany(
   const identities = [
     ...new Set(requests.map((request) => permissionIdentity(request.resource.type, request.permission))),
   ];
+  const subjectTypesByIdentity = groupSubjectTypes(requests);
   const branches = identities.map((identity) =>
-    compileBatchBranch(model, cycles, builder, namespace, namespaceSql, identity, shared, joins),
+    compileBatchBranch(model, cycles, builder, namespace, namespaceSql, identity, shared, joins, [
+      ...(subjectTypesByIdentity.get(identity) ?? []),
+    ]),
   );
   const joinSql = joins.length === 0 ? "" : ` ${joins.join(" ")}`;
   const text = `WITH input(ordinal, subject_kind, subject_id, resource_kind, resource_id, permission) AS (${inputRows})${shared.map((query) => `, ${query}`).join("")} SELECT i.ordinal AS ordinal, CASE ${branches.join(" ")} ELSE false END AS allowed FROM input i${joinSql} ORDER BY i.ordinal`;
@@ -108,6 +111,18 @@ export function compilePostgresCheckMany(
     values: builder.values,
     canPrepare: identities.length <= 4 && Buffer.byteLength(text) <= 8 * 1024,
   });
+}
+
+/** Distinct subject types per `(resource type, permission)` identity in a batch. */
+function groupSubjectTypes(requests: readonly NormalizedPermissionCheck[]): ReadonlyMap<string, Set<string>> {
+  const subjectTypesByIdentity = new Map<string, Set<string>>();
+  for (const request of requests) {
+    const identity = permissionIdentity(request.resource.type, request.permission);
+    const subjectTypes = subjectTypesByIdentity.get(identity) ?? new Set<string>();
+    subjectTypes.add(request.subject.type);
+    subjectTypesByIdentity.set(identity, subjectTypes);
+  }
+  return subjectTypesByIdentity;
 }
 
 function shouldUseSharedBatchBranch(
@@ -150,6 +165,7 @@ function compileBatchBranch(
   identity: string,
   shared: string[],
   joins: string[],
+  subjectTypes: readonly string[],
 ): string {
   const [resourceType, permission] = splitIdentity(identity);
   if (shouldUseSharedBatchBranch(model, cycles, namespace, resourceType, permission)) {
@@ -157,6 +173,7 @@ function compileBatchBranch(
       namespace: namespaceSql,
       resourceType,
       permission,
+      subjectTypes,
       index: shared.length,
     });
     shared.push(branch.hits);

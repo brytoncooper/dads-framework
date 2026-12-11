@@ -152,6 +152,19 @@ export function relationTargetCapabilities(
   };
 }
 
+/** The resource side of one compiled relation check. */
+export type RelationCheckResource = {
+  /**
+   * Entity whose relation definition is consulted. Every caller pins `kind` to
+   * it: a bound parameter, a checked input row, or a kind-guarded arrow hop.
+   */
+  readonly entity: string;
+  /** SQL expression yielding the persisted resource kind. */
+  readonly kind: string;
+  /** SQL expression yielding the resource id. */
+  readonly id: string;
+};
+
 /** Dispatches to column-backed FK lookup, direct PK lookup, or recursive userset membership. */
 export function compiledRelationCheck(
   model: AuthorizationModelDefinition,
@@ -159,11 +172,10 @@ export function compiledRelationCheck(
   namespace: LazySqlParam,
   subjectKind: string,
   subjectId: string,
-  resourceEntity: string,
-  resourceKind: string,
-  resourceId: string,
+  resource: RelationCheckResource,
   relationName: string,
 ): string {
+  const { entity: resourceEntity, kind: resourceKind, id: resourceId } = resource;
   const columnRel = findColumnRelation(model, resourceEntity, relationName);
   if (columnRel !== undefined) {
     const entitySql = builder.value(columnRel.entity);
@@ -178,13 +190,9 @@ export function compiledRelationCheck(
   const namespaceSql = namespace();
   const relationSql = builder.value(relationName);
   const { allowsUsersets, allowsWildcards } = relationTargetCapabilities(model, resourceEntity, relationName);
-  // Top-level concrete checks (and checkMany input rows) always bind a declared
-  // entity wireName, so per-relation userset analysis is exact even when other
-  // relations in the model use subject-sets. Unchecked arrow subject_kind hops
-  // fall back to model-wide userset detection.
-  const isDeclaredEntityBinding = resourceKind.startsWith("$") || resourceKind === "i.resource_kind";
-  const skipUsersetRecursion = isDeclaredEntityBinding ? !allowsUsersets : !modelHasUsersetTargets(model);
-  if (skipUsersetRecursion) {
+  // `kind` is exactly `resourceEntity`, so per-(entity, relation) userset
+  // analysis is exact even when other relations use subject-sets.
+  if (!allowsUsersets) {
     return directRelationMembershipCheck(
       namespaceSql,
       subjectKind,

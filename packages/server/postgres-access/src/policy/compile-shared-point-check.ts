@@ -128,13 +128,17 @@ export function compileSharedFilter(
   });
 }
 
-/** Rows retain the actual persisted kind, including on nested arrow edges. */
+/**
+ * Rows retain the actual persisted kind, including on nested arrow edges.
+ * `subjectEntity` prunes branches the subject type cannot reach; pass it only
+ * when every bound subject has that type, else `undefined` for no pruning.
+ */
 export function compileSharedPointRows(
   model: AuthorizationModelDefinition,
   builder: QueryBuilder,
-  binding: Omit<SharedPointBinding, "subjectEntity">,
+  binding: SharedPointBinding,
 ): string {
-  const compiled = compileSharedPointPlan(model, builder, { ...binding, subjectEntity: undefined });
+  const compiled = compileSharedPointPlan(model, builder, binding);
   if (compiled === null) {
     return "SELECT ''::text AS resource_kind, ''::text AS resource_id WHERE false";
   }

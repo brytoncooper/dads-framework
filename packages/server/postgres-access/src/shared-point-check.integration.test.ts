@@ -34,6 +34,10 @@ it("matches forward checks on varying graphs, raw edges, and revocations", async
         }
       }
 
+      // Tuples whose kinds are not declared targets never grant access (Lean semantics).
+      for (const edge of offSchemaEdges) await insert("off_schema", edge);
+      expect(await compare("off_schema", check("target", "actor_0"))).toBe(false);
+
       const namespace = "raw";
       for (const edge of rawEdges) await insert(namespace, edge);
       const point = check("target", "actor_0");
@@ -50,7 +54,7 @@ it("matches forward checks on varying graphs, raw edges, and revocations", async
         [namespace],
       );
       expect(await compare(namespace, point)).toBe(false);
-      await insert(namespace, ["raw_team", "same", "member", userKind, "actor_0"]);
+      await insert(namespace, [teamKind, "same", "member", userKind, "actor_0"]);
       expect(await compare(namespace, point)).toBe(true);
 
       const definition = policy.permissions.find(
@@ -119,14 +123,24 @@ function check(id: string, actor: string): NormalizedPermissionCheck {
 }
 
 const rawEdges: readonly Edge[] = [
+  [noteKind, "target", "folder", folderKind, "same"],
+  [noteKind, "target", "shared", userKind, "", "", true],
+  [folderKind, "same", "team", teamKind, "head"],
+  [teamKind, "head", "member", teamKind, "same", "member"],
+  [teamKind, "same", "member", teamKind, "head", "member"],
+  [teamKind, "same", "member", userKind, "actor_0"],
+  [folderKind, "same", "team", teamKind, "same"],
+  [teamKind, "same", "member", userKind, "unrelated"],
+];
+
+/** Same graph written with kinds the schema does not declare; must never grant access. */
+const offSchemaEdges: readonly Edge[] = [
   [noteKind, "target", "folder", "raw_folder", "same"],
   [noteKind, "target", "shared", userKind, "", "", true],
   ["raw_folder", "same", "team", "raw_team", "head"],
   ["raw_team", "head", "member", "raw_team", "same", "member"],
   ["raw_team", "same", "member", "raw_team", "head", "member"],
   ["raw_team", "same", "member", userKind, "actor_0"],
-  [folderKind, "same", "team", teamKind, "same"],
-  [teamKind, "same", "member", userKind, "unrelated"],
 ];
 
 function randomEdges(seed: number): readonly Edge[] {

@@ -189,14 +189,16 @@ describe("expression-sharing helpers", () => {
     const model = createDeepDiamondModel();
     const deviceRefs = collectReferencedRelationsForPermission(model, "leaf", "device_view");
     const deviceScope = buildSubjectReachabilityScope(model, deviceRefs, "device");
-    expect(deviceScope.usersetRelations).toEqual(["member"]);
-    expect(deviceScope.directRelations).toEqual(["device_only", "member"]);
+    // leaf#device_only accepts no userset, so nothing recurses for this permission.
+    expect(deviceScope.usersetRelations).toEqual([]);
+    expect(deviceScope.directRelations).toEqual(["device_only"]);
     expect(deviceScope.wildcardRelations).toEqual([]);
 
     const userRefs = collectReferencedRelationsForPermission(model, "org", "read_a");
     const userScope = buildSubjectReachabilityScope(model, userRefs, "user");
-    expect(userScope.wildcardRelations).toEqual(["viewer"]);
-    expect(userScope.usersetRelations).toEqual(["member"]);
+    expect(userScope.wildcardRelations).toEqual([{ entity: "org", relation: "viewer" }]);
+    expect(userScope.usersetRelations).toEqual([{ entity: "group", relation: "member" }]);
+    expect(userScope.directRelations).toEqual(["admin", "device_only", "member", "owner", "viewer"]);
   });
 });
 

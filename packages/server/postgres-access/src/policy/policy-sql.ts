@@ -6,7 +6,7 @@ import type {
 } from "./policy-model.js";
 import type { PostgresValue } from "../postgres-types.js";
 import { findColumnRelation } from "./column-relations.js";
-import type { SubjectReachabilityScope } from "./expression-sharing.js";
+import type { RelationPair, SubjectReachabilityScope } from "./subject-reachability-scope.js";
 
 /** The single relationship table every compiled policy statement reads. */
 export const TUPLES = "dad_authorization_relationship";
@@ -259,12 +259,28 @@ function directSubjectMatchCondition(
   }
   const directRelParam = builder.value([...scope.directRelations]);
   const concrete = `(direct_tuple.subject_is_wildcard = false AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ${subjectId} AND direct_tuple.relation = ANY(${directRelParam}::text[]))`;
-  if (scope.wildcardRelations.length === 0) {
-    return { directPredicate: concrete, directRelParam };
+  // One arm per wildcard resource kind, so each arm seeks the subject lookup
+  // index on (namespace, subject_kind, '', resource_kind, relation) instead of
+  // scanning every wildcard tuple of the subject kind across all entity types.
+  const wildcards = relationPairArms("direct_tuple", scope.wildcardRelations, builder).map(
+    (arm) =>
+      `(direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = '' AND ${arm})`,
+  );
+  return { directPredicate: `(${[concrete, ...wildcards].join(" OR ")})`, directRelParam };
+}
+
+/** `alias.resource_kind = $kind AND alias.relation = ANY($relations)`, one arm per distinct kind. */
+function relationPairArms(alias: string, pairs: readonly RelationPair[], builder: QueryBuilder): readonly string[] {
+  const byKind = new Map<string, string[]>();
+  for (const pair of pairs) {
+    const relations = byKind.get(pair.entity) ?? [];
+    relations.push(pair.relation);
+    byKind.set(pair.entity, relations);
   }
-  const wildcardParam = builder.value([...scope.wildcardRelations]);
-  const wildcard = `(direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = '' AND direct_tuple.relation = ANY(${wildcardParam}::text[]))`;
-  return { directPredicate: `(${concrete} OR ${wildcard})`, directRelParam };
+  return [...byKind].map(
+    ([kind, relations]) =>
+      `${alias}.resource_kind = ${builder.value(kind)} AND ${alias}.relation = ANY(${builder.value(relations)}::text[])`,
+  );
 }
 
 /** Reach all non-expired direct and wildcard tuples for a subject (no userset recursion). */
@@ -288,7 +304,11 @@ export function directSubjectReachability(
     )`;
 }
 
-/** Reach all non-expired relationship usersets containing a concrete subject. */
+/**
+ * Reach all non-expired relationship usersets containing a concrete subject.
+ * With a scope, only rows on a reachable userset `(resource_kind, relation)`
+ * recurse; a scope with no reachable usersets needs no recursion at all.
+ */
 export function subjectReachability(
   namespace: string,
   subjectKind: string,
@@ -297,14 +317,19 @@ export function subjectReachability(
   builder?: QueryBuilder,
   scope?: SubjectReachabilityScope,
 ): string {
+  if (scope !== undefined && builder !== undefined && scope.usersetRelations.length === 0) {
+    return directSubjectReachability(namespace, subjectKind, subjectId, columnRelations, builder, scope);
+  }
   const columnBranches = columnRelationDirectBranches(columnRelations, builder, subjectKind, subjectId);
   const { directPredicate, directRelParam } = directSubjectMatchCondition(subjectKind, subjectId, builder, scope);
   const parentRelFilter =
     directRelParam === undefined ? "" : `\n          AND tuple.relation = ANY(${directRelParam}::text[])`;
+  const usersetArms =
+    scope !== undefined && builder !== undefined
+      ? relationPairArms("child_relation", scope.usersetRelations, builder)
+      : [];
   const usersetFilter =
-    scope !== undefined && builder !== undefined && scope.usersetRelations.length > 0
-      ? `\n      WHERE child_relation.relation = ANY(${builder.value([...scope.usersetRelations])}::text[])`
-      : "";
+    usersetArms.length > 0 ? `\n      WHERE ${usersetArms.map((arm) => `(${arm})`).join(" OR ")}` : "";
   return `subject_reachable(resource_kind, resource_id, relation) AS (
       SELECT direct_tuple.resource_kind, direct_tuple.resource_id, direct_tuple.relation
       FROM ${TUPLES} direct_tuple

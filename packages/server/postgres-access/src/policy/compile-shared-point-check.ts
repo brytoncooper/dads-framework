@@ -138,12 +138,19 @@ export function compileSharedPointRows(
   builder: QueryBuilder,
   binding: SharedPointBinding,
 ): string {
+  const empty = "SELECT ''::text AS resource_kind, ''::text AS resource_id WHERE false";
+  // A plan pruned to nothing still binds its literals before it is discarded,
+  // leaving parameters PostgreSQL cannot type. Probe on a scratch builder first.
+  if (binding.subjectEntity !== undefined && isPrunedToNothing(model, binding)) return empty;
   const compiled = compileSharedPointPlan(model, builder, binding);
-  if (compiled === null) {
-    return "SELECT ''::text AS resource_kind, ''::text AS resource_id WHERE false";
-  }
+  if (compiled === null) return empty;
   return `${compiled.withClause}
     SELECT resource_kind, resource_id FROM ${compiled.allowed}`;
+}
+
+function isPrunedToNothing(model: AuthorizationModelDefinition, binding: SharedPointBinding): boolean {
+  const scratch = new QueryBuilder();
+  return compileSharedPointPlan(model, scratch, { ...binding, namespace: scratch.lazyValue("") }) === null;
 }
 
 function compileSharedPointPlan(

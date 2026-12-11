@@ -18,11 +18,9 @@ import { modelHasUsersetTargets } from "./policy/policy-sql.js";
  * Plan-shape assertions for the 0.6.6 performance audit. Answers are already
  * correct (the Lean differential suites prove that); these pin the SQL shape.
  *
- * Every `it.fails` below documents a defect that 0.6.6 still has. The lane
- * that fixes a defect flips its `it.fails` to `it`: vitest reports an
- * `it.fails` whose assertion starts passing as a failure, so a fix cannot land
- * silently. Preconditions run in ordinary `it` blocks so an `it.fails` can
- * only "pass" on the defect itself, never on a setup error.
+ * Each `defect N` test pins the fix for a defect that 0.6.6 had (they were
+ * `it.fails` on 0.6.6 and were flipped when the fixes landed). Preconditions run
+ * in separate `it` blocks so a shape assertion can never pass on a setup error.
  */
 const E = ENTERPRISE;
 const { model } = compileAccessPolicy(buildEnterpriseSchema(1));
@@ -45,11 +43,11 @@ describe("defect 1: SharedPolicyCompiler hops and relation CTEs filter resource_
     expect(relationCtes.length).toBeGreaterThan(3);
   });
 
-  it.fails("defect 1: every arrow hop constrains tuple.resource_kind", () => {
+  it("defect 1: every arrow hop constrains tuple.resource_kind", () => {
     expect(hops.filter((hop) => !constrains(hop, "tuple.resource_kind"))).toEqual([]);
   });
 
-  it.fails("defect 1: every subject_reachable relation CTE constrains resource_kind", () => {
+  it("defect 1: every subject_reachable relation CTE constrains resource_kind", () => {
     expect(relationCtes.filter((cte) => !constrains(cte.body, "resource_kind")).map((cte) => cte.body)).toEqual([]);
   });
 });
@@ -69,11 +67,11 @@ describe("defect 5: subject_reachable scopes usersets and wildcards by resource_
     expect(wildcardBranch).toContain("direct_tuple.relation");
   });
 
-  it.fails("defect 5: the recursive userset step constrains child_relation.resource_kind", () => {
+  it("defect 5: the recursive userset step constrains child_relation.resource_kind", () => {
     expect(constrains(usersetStep, "child_relation.resource_kind")).toBe(true);
   });
 
-  it.fails("defect 5: the wildcard branch constrains direct_tuple.resource_kind", () => {
+  it("defect 5: the wildcard branch constrains direct_tuple.resource_kind", () => {
     expect(constrains(wildcardBranch, "direct_tuple.resource_kind")).toBe(true);
   });
 });
@@ -93,7 +91,7 @@ describe("defect 3: no WITH RECURSIVE for userset-free leaves behind non-polymor
     expect(boundStrings(compiled.values ?? [])).toContain("sync_read");
   });
 
-  it.fails("defect 3: the inline forward check emits no WITH RECURSIVE", () => {
+  it("defect 3: the inline forward check emits no WITH RECURSIVE", () => {
     expect(compiled.text).not.toMatch(/WITH\s+RECURSIVE/i);
   });
 });
@@ -113,7 +111,7 @@ describe("defect 4: checkMany for one subject type prunes other subject types' b
     expect(boundStrings(single.values ?? [])).not.toContain("support_read");
   });
 
-  it.fails("defect 4: a user-only batch binds no support-actor-only relation", () => {
+  it("defect 4: a user-only batch binds no support-actor-only relation", () => {
     expect(boundStrings(batch.values ?? [])).not.toContain("support_read");
   });
 });

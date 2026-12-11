@@ -12,19 +12,17 @@ import {
   type SubjectRef,
 } from "@dads-framework/access/runtime";
 import { type PostgresQuery, type PostgresRow } from "./postgres-types.js";
-import {
-  compilePostgresCheck,
-  compilePostgresCheckMany,
-  compilePostgresLookup,
-} from "./policy/compile-postgres-policy.js";
 import type { PostgresFilterQuery, PostgresAccessFilter } from "./policy/compile-filter.js";
 import { verifyPostgresColumnRelations, type ColumnRelationCheckResult } from "./policy/column-relations.js";
 import { runCompilePostgresFilter, runResolvePostgresFilter } from "./policy/run-filter.js";
-import { compileLinearCheck } from "./policy/compile-linear-check.js";
 import { compilePostgresSubjectLookup } from "./policy/compile-subject-lookup.js";
 import type { NormalizedPermissionCheck } from "./policy/policy-model.js";
 
-import { compileAccessPolicy, type CompiledAccessPolicy } from "./compile-access-policy.js";
+import {
+  inheritCompiledState,
+  takeCompiledState,
+  type CompiledAuthorizationState,
+} from "./compiled-authorization-state.js";
 import { isDrizzlePgTransaction, type DrizzleExecuteLike } from "./drizzle-structural.js";
 import {
   parseSubjectLookupRows,
@@ -51,7 +49,7 @@ const CHECK_BATCH_SIZE = 2_048;
 /** Experimental authorization over the application's primary Postgres database. */
 export class PostgresAuthorization extends Authorization {
   readonly #executor: PostgresAccessExecutor;
-  readonly #policy: CompiledAccessPolicy;
+  readonly #compiled: CompiledAuthorizationState;
   readonly #options: PostgresAccessOptions;
   readonly #tuples: PostgresTuples;
   readonly #revisionedLookup: RevisionedLookup | undefined;
@@ -66,21 +64,24 @@ export class PostgresAuthorization extends Authorization {
       reusePool === undefined
         ? undefined
         : new RevisionedLookup(options.namespace, (query) => readFromLookupPrimary(reusePool, query, timeout));
-    this.#policy = compileAccessPolicy(options.model, options.columnRelations);
-    this.#tuples = new PostgresTuples(this.#policy.model, options.namespace, (query) => this.#query(query));
+    this.#compiled = takeCompiledState(options);
+    this.#tuples = new PostgresTuples(this.#compiled.policy.model, options.namespace, (query) => this.#query(query));
   }
 
   /** Bind every operation to an application-owned transaction client. */
   inTransaction(executor: PostgresAccessExecutor): PostgresAuthorization {
     assertProtectedAuthorizationActive(this);
     const { model, namespace, queryTimeoutMs, columnRelations } = this.#options;
-    return new PostgresAuthorization({
+    const options: PostgresAccessOptions = {
       model,
       namespace,
       executor,
       ...(queryTimeoutMs === undefined ? {} : { queryTimeoutMs }),
       ...(columnRelations === undefined ? {} : { columnRelations }),
-    });
+    };
+    // Same model and column relations: reuse the compiled policy and templates.
+    inheritCompiledState(options, this.#compiled);
+    return new PostgresAuthorization(options);
   }
 
   /**
@@ -88,7 +89,9 @@ export class PostgresAuthorization extends Authorization {
    * PostgreSQL and report whether the recommended reverse-lookup index exists.
    */
   verifyColumnRelations(): Promise<readonly ColumnRelationCheckResult[]> {
-    return verifyPostgresColumnRelations(this.#policy.model.columnRelations ?? [], (query) => this.#query(query));
+    return verifyPostgresColumnRelations(this.#compiled.policy.model.columnRelations ?? [], (query) =>
+      this.#query(query),
+    );
   }
 
   /** Bind reads and writes to an existing Drizzle transaction. */
@@ -103,7 +106,7 @@ export class PostgresAuthorization extends Authorization {
     const normalized = this.#normalizedCheck(query);
     if (normalized === undefined) return false;
     const linear = this.#executor.queryCheck
-      ? compileLinearCheck(this.#policy.model, this.#options.namespace, normalized)
+      ? this.#compiled.plans.linearCheck(this.#options.namespace, normalized)
       : undefined;
     if (linear === undefined) return this.#ordinaryCheck(normalized);
 
@@ -121,7 +124,7 @@ export class PostgresAuthorization extends Authorization {
   }
 
   async #ordinaryCheck(normalized: NormalizedPermissionCheck, timeout?: number): Promise<boolean> {
-    const query = compilePostgresCheck(this.#policy.model, this.#options.namespace, normalized);
+    const query = this.#compiled.plans.check(this.#options.namespace, normalized);
     const rows = await this.#query(query, timeout === undefined && query.canPrepare ? "check" : undefined, timeout);
     return readDecisionFlag(rows[0]);
   }
@@ -138,7 +141,7 @@ export class PostgresAuthorization extends Authorization {
     const normalized = queries.map((query) => this.#normalizedCheck(query));
     const known = normalized.filter((query) => query !== undefined);
     if (known.length === 0) return normalized.map(() => false);
-    const compiled = compilePostgresCheckMany(this.#policy.model, this.#options.namespace, known);
+    const compiled = this.#compiled.plans.checkMany(this.#options.namespace, known);
     const rows = await this.#query(compiled, compiled.canPrepare ? "check" : undefined);
     if (rows.length !== known.length) throw new Error("Postgres authorization omitted a decision");
     let index = 0;
@@ -147,29 +150,29 @@ export class PostgresAuthorization extends Authorization {
 
   #normalizedCheck(query: PermissionQuery): NormalizedPermissionCheck | undefined {
     requireConcreteSubject(query.subject);
-    const permission = this.#policy.permissionName(query.resource.type, query.permission);
+    const permission = this.#compiled.policy.permissionName(query.resource.type, query.permission);
     if (permission === undefined) return undefined;
     return { subject: query.subject, resource: query.resource, permission };
   }
 
   /** Compile a parameterized SQL Boolean filter predicate for single-query resource listing. */
   compileFilter(query: PostgresFilterQuery): PostgresAccessFilter {
-    return runCompilePostgresFilter(this.#policy, this.#options.namespace, query);
+    return runCompilePostgresFilter(this.#compiled, this.#options.namespace, query);
   }
 
   /** Resolves a `scopeColumns`-assisted filter, pruning empty branches for optimal SQL plans. */
   resolveFilter(query: PostgresFilterQuery): Promise<PostgresAccessFilter> {
-    return runResolvePostgresFilter(this.#policy, this.#options.namespace, query, (planQuery) =>
+    return runResolvePostgresFilter(this.#compiled, this.#options.namespace, query, (planQuery) =>
       this.#query(planQuery, "check"),
     );
   }
 
   override async lookupResources(query: ResourceLookup): Promise<readonly string[]> {
     requireConcreteSubject(query.subject);
-    const permission = this.#policy.permissionName(query.resourceType, query.permission);
+    const permission = this.#compiled.policy.permissionName(query.resourceType, query.permission);
     if (permission === undefined) return [];
     const input = { ...query, subject: { ...query.subject }, permission };
-    const compile = () => compilePostgresLookup(this.#policy.model, this.#options.namespace, input);
+    const compile = () => this.#compiled.plans.lookup(this.#options.namespace, input);
     if (this.#revisionedLookup !== undefined) return this.#revisionedLookup.lookup(input, compile);
     const rows = await this.#query(compile());
     return rows.map((row) => readTupleColumn(row, "resource_id"));
@@ -177,9 +180,9 @@ export class PostgresAuthorization extends Authorization {
 
   override async lookupSubjects(query: SubjectLookup): Promise<SubjectLookupResult> {
     requireSubjectLookupInput(query);
-    const permission = this.#policy.permissionName(query.resource.type, query.permission);
+    const permission = this.#compiled.policy.permissionName(query.resource.type, query.permission);
     if (permission === undefined) return { subjects: [], hasWildcard: false };
-    const compiled = compilePostgresSubjectLookup(this.#policy.model, this.#options.namespace, {
+    const compiled = compilePostgresSubjectLookup(this.#compiled.policy.model, this.#options.namespace, {
       resource: query.resource,
       permission,
       subjectType: query.subjectType,

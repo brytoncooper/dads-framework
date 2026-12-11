@@ -4,7 +4,6 @@ import type {
   NormalizedResourceLookup,
 } from "./policy-model.js";
 import type { PostgresQuery } from "../postgres-types.js";
-import { readLinearPath } from "./compile-linear-check.js";
 import { compileLinearBatchBranch } from "./compile-linear-batch.js";
 import {
   compileSharedLookup,
@@ -13,6 +12,7 @@ import {
 } from "./compile-shared-point-check.js";
 import { compileReversePermission } from "./compile-reverse-policy.js";
 import { analyzePermissionCycles, type PermissionCyclePlan } from "./permission-cycles.js";
+import { shouldUseSharedBatchBranch } from "./batch-branch-strategy.js";
 import { buildSubjectReachabilityScope, collectReferencedRelationsForPermission } from "./expression-sharing.js";
 import {
   compileForwardPermission,
@@ -76,32 +76,77 @@ export function compilePostgresCheck(
   });
 }
 
+/** Per-request columns of the ordinal input relation; they are only ever bound as parameters. */
+export type CheckManyInput = {
+  readonly ordinals: readonly number[];
+  readonly subjectKinds: readonly string[];
+  readonly subjectIds: readonly string[];
+  readonly resourceKinds: readonly string[];
+  readonly resourceIds: readonly string[];
+  readonly permissions: readonly string[];
+};
+
+/** One `(resource type, permission)` identity with the sorted distinct subject types that query it. */
+export type CheckManyIdentity = {
+  readonly identity: string;
+  readonly subjectTypes: readonly string[];
+};
+
+/**
+ * Distinct identities in first-appearance order, each with its batch's subject types.
+ * Together they fix the SQL text: branches are pruned per subject type, so the
+ * subject-type sets must be part of any cache key derived from this value.
+ */
+export function checkManyIdentities(requests: readonly NormalizedPermissionCheck[]): readonly CheckManyIdentity[] {
+  const subjectTypesByIdentity = new Map<string, Set<string>>();
+  for (const request of requests) {
+    const identity = permissionIdentity(request.resource.type, request.permission);
+    const subjectTypes = subjectTypesByIdentity.get(identity) ?? new Set<string>();
+    subjectTypes.add(request.subject.type);
+    subjectTypesByIdentity.set(identity, subjectTypes);
+  }
+  return [...subjectTypesByIdentity].map(([identity, subjectTypes]) => ({
+    identity,
+    subjectTypes: [...subjectTypes].sort(),
+  }));
+}
+
+/** Splits requests into the per-request input columns of one batch. */
+export function checkManyInput(requests: readonly NormalizedPermissionCheck[]): CheckManyInput {
+  return {
+    ordinals: requests.map((_, ordinal) => ordinal),
+    subjectKinds: requests.map((request) => request.subject.type),
+    subjectIds: requests.map((request) => request.subject.id),
+    resourceKinds: requests.map((request) => request.resource.type),
+    resourceIds: requests.map((request) => request.resource.id),
+    permissions: requests.map((request) => request.permission),
+  };
+}
+
 /** One ordinal input relation and one SQL statement preserve input ordering and duplicates. */
 export function compilePostgresCheckMany(
   model: AuthorizationModelDefinition,
   namespace: string,
   requests: readonly NormalizedPermissionCheck[],
 ): CompiledAuthorizationQuery & { readonly canPrepare: boolean } {
+  return compileCheckManyForIdentities(model, namespace, checkManyIdentities(requests), checkManyInput(requests));
+}
+
+/** Compiles a batch whose text depends only on the ordered identities; `input` is bound as array parameters. */
+export function compileCheckManyForIdentities(
+  model: AuthorizationModelDefinition,
+  namespace: string,
+  identities: readonly CheckManyIdentity[],
+  input: CheckManyInput,
+): CompiledAuthorizationQuery & { readonly canPrepare: boolean } {
   const builder = new QueryBuilder();
   const namespaceSql = builder.lazyValue(namespace);
   const cycles = analyzePermissionCycles(model);
-  const ordinals = requests.map((_, ordinal) => ordinal);
-  const subjectKinds = requests.map((request) => request.subject.type);
-  const subjectIds = requests.map((request) => request.subject.id);
-  const resourceKinds = requests.map((request) => request.resource.type);
-  const resourceIds = requests.map((request) => request.resource.id);
-  const permissions = requests.map((request) => request.permission);
-  const inputRows = `SELECT * FROM unnest(${builder.value(ordinals)}::integer[], ${builder.value(subjectKinds)}::text[], ${builder.value(subjectIds)}::text[], ${builder.value(resourceKinds)}::text[], ${builder.value(resourceIds)}::text[], ${builder.value(permissions)}::text[])`;
+  const inputRows = `SELECT * FROM unnest(${builder.value(input.ordinals)}::integer[], ${builder.value(input.subjectKinds)}::text[], ${builder.value(input.subjectIds)}::text[], ${builder.value(input.resourceKinds)}::text[], ${builder.value(input.resourceIds)}::text[], ${builder.value(input.permissions)}::text[])`;
   const shared: string[] = [];
   const joins: string[] = [];
-  const identities = [
-    ...new Set(requests.map((request) => permissionIdentity(request.resource.type, request.permission))),
-  ];
-  const subjectTypesByIdentity = groupSubjectTypes(requests);
-  const branches = identities.map((identity) =>
-    compileBatchBranch(model, cycles, builder, namespace, namespaceSql, identity, shared, joins, [
-      ...(subjectTypesByIdentity.get(identity) ?? []),
-    ]),
+  const branches = identities.map(({ identity, subjectTypes }) =>
+    compileBatchBranch(model, cycles, builder, namespace, namespaceSql, identity, shared, joins, subjectTypes),
   );
   const joinSql = joins.length === 0 ? "" : ` ${joins.join(" ")}`;
   const text = `WITH input(ordinal, subject_kind, subject_id, resource_kind, resource_id, permission) AS (${inputRows})${shared.map((query) => `, ${query}`).join("")} SELECT i.ordinal AS ordinal, CASE ${branches.join(" ")} ELSE false END AS allowed FROM input i${joinSql} ORDER BY i.ordinal`;
@@ -111,49 +156,6 @@ export function compilePostgresCheckMany(
     values: builder.values,
     canPrepare: identities.length <= 4 && Buffer.byteLength(text) <= 8 * 1024,
   });
-}
-
-/** Distinct subject types per `(resource type, permission)` identity in a batch. */
-function groupSubjectTypes(requests: readonly NormalizedPermissionCheck[]): ReadonlyMap<string, Set<string>> {
-  const subjectTypesByIdentity = new Map<string, Set<string>>();
-  for (const request of requests) {
-    const identity = permissionIdentity(request.resource.type, request.permission);
-    const subjectTypes = subjectTypesByIdentity.get(identity) ?? new Set<string>();
-    subjectTypes.add(request.subject.type);
-    subjectTypesByIdentity.set(identity, subjectTypes);
-  }
-  return subjectTypesByIdentity;
-}
-
-function shouldUseSharedBatchBranch(
-  model: AuthorizationModelDefinition,
-  cycles: PermissionCyclePlan,
-  namespace: string,
-  resourceType: string,
-  permission: string,
-): boolean {
-  if (readLinearPath(model, resourceType, permission) !== undefined) {
-    return true;
-  }
-  const probeBuilder = new QueryBuilder();
-  const probeContext: ForwardContext = {
-    model,
-    cycles,
-    builder: probeBuilder,
-    namespace: probeBuilder.lazyValue(namespace),
-    subject: {
-      type: "i.subject_kind",
-      id: "i.subject_id",
-      entity: resourceType,
-    },
-    active: new Set(),
-  };
-  const probeSql = compileForwardPermission(
-    probeContext,
-    { type: "i.resource_kind", id: "i.resource_id", entity: resourceType },
-    permission,
-  );
-  return Buffer.byteLength(probeSql) > SHARED_POLICY_BYTE_THRESHOLD || countRecursiveClauses(probeSql) > 6;
 }
 
 function compileBatchBranch(

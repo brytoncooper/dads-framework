@@ -1,14 +1,14 @@
 import type { CompiledAccessPolicy } from "../compile-access-policy.js";
+import type { CompiledAuthorizationState } from "../compiled-authorization-state.js";
 import { requireConcreteSubject } from "../postgres-response.js";
 import type { PostgresQuery, PostgresRow } from "../postgres-types.js";
 import {
-  compilePostgresFilter,
   resolvePostgresFilterTarget,
   validatePostgresFilterQuery,
   type PostgresAccessFilter,
   type PostgresFilterQuery,
 } from "./compile-filter.js";
-import { resolvePostgresFilter } from "./resolve-filter.js";
+import { finalizePostgresResolvedFilter } from "./resolve-filter.js";
 
 const FALSE_FILTER: PostgresAccessFilter = Object.freeze({
   sql: "FALSE",
@@ -32,24 +32,27 @@ function preparePostgresFilter(policy: CompiledAccessPolicy, query: PostgresFilt
 }
 
 export function runCompilePostgresFilter(
-  policy: CompiledAccessPolicy,
+  compiled: CompiledAuthorizationState,
   namespace: string,
   query: PostgresFilterQuery,
 ): PostgresAccessFilter {
-  const prepared = preparePostgresFilter(policy, query);
+  const prepared = preparePostgresFilter(compiled.policy, query);
   if (prepared === undefined) return FALSE_FILTER;
-  return compilePostgresFilter(policy.model, namespace, prepared.normalized, prepared.validated);
+  return compiled.plans.filter(namespace, prepared.normalized, prepared.validated);
 }
 
+/** Same steps as `resolvePostgresFilter`, with the plan and fallback served from templates. */
 export async function runResolvePostgresFilter(
-  policy: CompiledAccessPolicy,
+  compiled: CompiledAuthorizationState,
   namespace: string,
   query: PostgresFilterQuery,
   executePlan: (planQuery: PostgresQuery) => Promise<readonly PostgresRow[]>,
 ): Promise<PostgresAccessFilter> {
-  const prepared = preparePostgresFilter(policy, query);
+  const prepared = preparePostgresFilter(compiled.policy, query);
   if (prepared === undefined) return FALSE_FILTER;
-  return resolvePostgresFilter(policy.model, namespace, prepared.normalized, prepared.validated, executePlan, () =>
-    compilePostgresFilter(policy.model, namespace, prepared.normalized, prepared.validated),
-  );
+  const { normalized, validated } = prepared;
+  const plan = compiled.plans.resolvePlan(namespace, normalized, validated);
+  if (plan === undefined) return compiled.plans.filter(namespace, normalized, validated);
+  const rows = await executePlan(plan.query);
+  return finalizePostgresResolvedFilter(plan, rows, validated.paramOffset);
 }

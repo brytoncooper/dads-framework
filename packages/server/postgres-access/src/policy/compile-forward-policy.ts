@@ -21,6 +21,13 @@ export type SqlReference = {
   readonly type: string;
   readonly id: string;
   readonly entity: string;
+  /**
+   * True when `type` reads a persisted `subject_kind` that no SQL guard pins to
+   * `entity`: the hop behind a single-target, non-polymorphic arrow. Such a row
+   * may carry any kind, so its leaf relations keep model-wide userset recursion.
+   * Absent for bound parameters, checked input rows, and guarded hops.
+   */
+  readonly kindUnguarded?: boolean;
 };
 
 export type ForwardContext = {
@@ -103,9 +110,7 @@ function compileForwardExpression(
       context.namespace,
       context.subject.type,
       context.subject.id,
-      resource.entity,
-      resource.type,
-      resource.id,
+      { entity: resource.entity, kind: resource.type, id: resource.id, kindGuarded: resource.kindUnguarded !== true },
       expression.relation,
     );
   }
@@ -193,14 +198,18 @@ function compileArrowTargetBranches(
   targets: readonly CompiledArrowTarget[],
   polymorphic: boolean,
 ): string {
+  // A lone non-polymorphic target is not kind-guarded in SQL; every other
+  // branch below is wrapped in `subject_kind = <target>`.
+  const unguarded = !polymorphic && targets.length === 1;
   const branches = targets.map((target) => {
     const related: SqlReference = {
       type: `${tupleAlias}.subject_kind`,
       id: `${tupleAlias}.subject_id`,
       entity: target.entity,
+      kindUnguarded: unguarded,
     };
     const child = compileForwardPermission(context, related, target.permission);
-    if (!polymorphic && targets.length === 1) return child;
+    if (unguarded) return child;
     const targetKindSql = context.builder.value(target.entity);
     return `(${tupleAlias}.subject_kind = ${targetKindSql} AND (${child}))`;
   });

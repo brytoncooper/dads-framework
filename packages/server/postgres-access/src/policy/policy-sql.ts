@@ -154,17 +154,15 @@ export function relationTargetCapabilities(
 
 /** The resource side of one compiled relation check. */
 export type RelationCheckResource = {
-  /** Statically known entity whose relation definition is consulted. */
+  /**
+   * Entity whose relation definition is consulted. Every caller pins `kind` to
+   * it: a bound parameter, a checked input row, or a kind-guarded arrow hop.
+   */
   readonly entity: string;
   /** SQL expression yielding the persisted resource kind. */
   readonly kind: string;
   /** SQL expression yielding the resource id. */
   readonly id: string;
-  /**
-   * True when `kind` is a bound parameter, a checked input row, or a hop
-   * already guarded by `kind = entity`, so the row's kind is exactly `entity`.
-   */
-  readonly kindGuarded: boolean;
 };
 
 /** Dispatches to column-backed FK lookup, direct PK lookup, or recursive userset membership. */
@@ -192,12 +190,9 @@ export function compiledRelationCheck(
   const namespaceSql = namespace();
   const relationSql = builder.value(relationName);
   const { allowsUsersets, allowsWildcards } = relationTargetCapabilities(model, resourceEntity, relationName);
-  // A guarded kind is exactly `resourceEntity`, so per-(entity, relation)
-  // userset analysis is exact even when other relations use subject-sets.
-  // An unguarded arrow hop may read a persisted kind outside the declared
-  // target, so it keeps model-wide userset detection.
-  const skipUsersetRecursion = resource.kindGuarded ? !allowsUsersets : !modelHasUsersetTargets(model);
-  if (skipUsersetRecursion) {
+  // `kind` is exactly `resourceEntity`, so per-(entity, relation) userset
+  // analysis is exact even when other relations use subject-sets.
+  if (!allowsUsersets) {
     return directRelationMembershipCheck(
       namespaceSql,
       subjectKind,

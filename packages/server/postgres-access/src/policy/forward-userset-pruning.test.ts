@@ -3,7 +3,7 @@ import { subjectPruningModel as model } from "../../test-support/subject-pruning
 import { compilePostgresCheck, compilePostgresCheckMany } from "./compile-postgres-policy.js";
 
 describe("forward relation checks behind arrows", () => {
-  it("uses a direct lookup for non-userset leaves behind kind-guarded polymorphic arrows", () => {
+  it("uses a direct lookup for non-userset leaves behind polymorphic arrows", () => {
     const plan = compilePostgresCheck(model, "tenant-a", {
       subject: { type: "user", id: "user-1" },
       resource: { type: "record", id: "record-1" },
@@ -14,15 +14,17 @@ describe("forward relation checks behind arrows", () => {
     expect(plan.text).not.toContain("WITH RECURSIVE");
   });
 
-  it("keeps userset recursion behind an unguarded single-target arrow", () => {
-    // That hop reads a persisted subject_kind no SQL guard pins to the target.
+  it("guards single-target arrows by the declared kind and drops spurious recursion", () => {
+    // Arrows follow only declared target kinds, as in the Lean semantics.
     const plan = compilePostgresCheck(model, "tenant-a", {
       subject: { type: "user", id: "user-1" },
       resource: { type: "record", id: "record-1" },
       permission: "owner_administer",
     });
 
-    expect(plan.text).toContain("WITH RECURSIVE");
+    expect(plan.text).toMatch(/through_tuple_0\.subject_kind = \$\d+ AND/);
+    expect(plan.values).toContain("organization");
+    expect(plan.text).not.toContain("WITH RECURSIVE");
   });
 });
 

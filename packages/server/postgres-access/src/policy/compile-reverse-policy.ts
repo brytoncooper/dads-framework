@@ -43,6 +43,12 @@ export type ReverseCompileOptions = {
   readonly subject?: SqlReference;
   /** Receives `entity\0relation` of every relation the plan reads from `subject_reachable`. */
   readonly referenced?: Set<string>;
+  /**
+   * The caller dedupes the result itself (`SELECT DISTINCT ...`), so the root
+   * `|` and arrow skip their own DISTINCT/UNION pass over every reached id.
+   * Inner hops still dedupe, so duplicates never compound across hops.
+   */
+  readonly rootDeduplicatedByCaller?: boolean;
 };
 
 /** Compiles the set of resource IDs matching one permission expression. */
@@ -88,10 +94,15 @@ export function compileReversePermission(
     subject: options?.subject,
     referenced: options?.referenced,
   };
-  return compileReversePermissionNode(context, entity, permissionName);
+  return compileReversePermissionNode(context, entity, permissionName, options?.rootDeduplicatedByCaller === true);
 }
 
-function compileReversePermissionNode(context: ReverseContext, entity: string, permissionName: string): string {
+function compileReversePermissionNode(
+  context: ReverseContext,
+  entity: string,
+  permissionName: string,
+  rootDeduplicatedByCaller = false,
+): string {
   const definition = context.model.permissions.find(
     (candidate) => candidate.wireName === permissionName && candidate.entity === entity,
   );
@@ -113,7 +124,9 @@ function compileReversePermissionNode(context: ReverseContext, entity: string, p
     throw new Error("Postgres SQL compilation does not support a cycle through permissions.");
   context.active.add(identity);
   try {
-    return compileReverseExpression(context, entity, definition.expression);
+    return rootDeduplicatedByCaller
+      ? compileUndeduplicatedRoot(context, entity, definition.expression)
+      : compileReverseExpression(context, entity, definition.expression);
   } finally {
     context.active.delete(identity);
   }
@@ -140,6 +153,25 @@ function compileReverseExpression(
   }
   if (expression.kind === "exclude") return compileReverseExclude(context, entity, expression);
   return compileReverseOperands(context, entity, expression);
+}
+
+/** The root's `|` operands and arrow hops, left for the caller's single DISTINCT. */
+function compileUndeduplicatedRoot(
+  context: ReverseContext,
+  entity: string,
+  expression: CompiledPermissionExpression,
+): string {
+  if (expression.kind === "any-of") {
+    return expression.expressions
+      .map((child) => `(${compileUndeduplicatedRoot(context, entity, child)})`)
+      .join(" UNION ALL ");
+  }
+  if (expression.kind === "through") {
+    return resolveArrowTargets(context.model, entity, expression)
+      .map((target) => `(${compileReverseThroughBranch(context, entity, expression.relation, target, false)})`)
+      .join(" UNION ALL ");
+  }
+  return compileReverseExpression(context, entity, expression);
 }
 
 function compileReverseExclude(
@@ -213,9 +245,11 @@ function compileReverseThroughBranch(
   entity: string,
   relationName: string,
   target: CompiledArrowTarget,
+  distinct = true,
 ): string {
   const { builder } = context;
   const throughAlias = builder.throughAlias();
+  const select = distinct ? "SELECT DISTINCT" : "SELECT";
   const relatedResourceIds = compileReversePermissionNode(context, target.entity, target.permission);
   const columnRel = findColumnRelation(context.model, entity, relationName);
   if (columnRel !== undefined) {
@@ -225,7 +259,7 @@ function compileReverseThroughBranch(
         JOIN ${columnRel.table} ${throughAlias}
           ON ${throughAlias}.${columnRel.targetIdColumn}::text = related_resource.resource_id`;
     }
-    return `SELECT DISTINCT match.resource_id
+    return `${select} match.resource_id
       FROM (${relatedResourceIds}) related_resource
       CROSS JOIN LATERAL (
         SELECT ${throughAlias}.${columnRel.idColumn}::text AS resource_id
@@ -254,7 +288,7 @@ function compileReverseThroughBranch(
   // Keep the reached IDs on the outer side of this hop. Without the
   // fence Postgres can re-run the inner permission chain for each found
   // resource, particularly when tuple statistics lag writes.
-  return `SELECT DISTINCT match.resource_id
+  return `${select} match.resource_id
     FROM (${relatedResourceIds}) related_resource
     CROSS JOIN LATERAL (
       SELECT ${throughAlias}.resource_id

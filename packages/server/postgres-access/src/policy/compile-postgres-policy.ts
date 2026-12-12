@@ -184,7 +184,7 @@ export function compilePostgresLookup(
     request.resourceType,
     request.permission,
     new Set(),
-    { subject, referenced },
+    { subject, referenced, rootDeduplicatedByCaller: true },
   );
   if (Buffer.byteLength(allowedResourceIds) > SHARED_POLICY_BYTE_THRESHOLD) {
     return compileSharedLookup(model, namespace, request);

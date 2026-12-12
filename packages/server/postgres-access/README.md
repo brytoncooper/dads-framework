@@ -287,11 +287,15 @@ pool size.
 
 Names are never reused on a connection, so two SQL texts cannot share one
 name, even after eviction. node-postgres keeps its own record of every name it
-parsed, including removed ones. A pooled connection whose removed statements
-reach the byte bound is closed instead of being returned to the pool. A wrapped
-single client stops naming new statements at that point. A failed `DEALLOCATE`
-or named check also stops naming on that connection, and the failed pooled
-connection is destroyed, as `pool.query` does.
+parsed, including removed ones. Once a connection has removed four times its
+byte bound, it stops naming new statements. It keeps naming the ones it
+holds and runs the rest unnamed. A working set larger than the bound therefore
+settles on a fixed set instead of evicting on every check. A failed
+`DEALLOCATE` or named check stops naming on that connection. A pooled
+connection in that state is destroyed instead of returned, as `pool.query`
+does for failed queries. On a pool, socket errors during a check reject the
+check, as they do for `pool.query`. A direct `pg.Client` is treated as one
+connection.
 
 Checks always read the facts visible to the executing transaction. The wrapper
 stores statement names and SQL shapes, and PostgreSQL stores plans per

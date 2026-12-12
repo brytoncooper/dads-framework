@@ -13,8 +13,13 @@ type NamedStatementConnection = {
   query(query: NamedQuery): PromiseLike<PostgresQueryResult>;
 };
 
+type ErrorListener = (error: Error) => void;
+
+/** A `pg.PoolClient`; its socket errors arrive as events, which `pool.query` also listens for. */
 type CheckedOutConnection = NamedStatementConnection & {
   release(destroy?: Error | boolean): void;
+  once?(event: "error", listener: ErrorListener): unknown;
+  removeListener?(event: "error", listener: ErrorListener): unknown;
 };
 
 /** A `pg.Pool`: every check checks out one connection so its statements are tracked. */
@@ -86,8 +91,14 @@ function defaultStatementName(sequence: number): string {
   return `dad_check_${PROCESS_TOKEN}_${sequence.toString(36)}`;
 }
 
+/**
+ * A pool hands out connections; a checked-out client (`release`) or a direct
+ * `pg.Client` (`processID`, which pg sets in its constructor) is one connection.
+ */
 function isPool(target: NamedStatementExecutor): target is NamedStatementPool {
-  return "connect" in target && typeof target.connect === "function" && !("release" in target);
+  return (
+    "connect" in target && typeof target.connect === "function" && !("release" in target) && !("processID" in target)
+  );
 }
 
 async function checkOnPooledConnection(
@@ -97,17 +108,29 @@ async function checkOnPooledConnection(
 ): Promise<PostgresQueryResult> {
   const connection = await pool.connect();
   const cache = cacheFor(connection);
+  // As `pool.query` does: a socket error while checked out rejects this check
+  // instead of surfacing as an unhandled `error` event.
+  let socketError: ((error: Error) => void) | undefined;
+  const onError: ErrorListener = (error) => socketError?.(error);
+  connection.once?.("error", onError);
   let result: PostgresQueryResult;
   try {
-    result = await checkOnConnection(connection, cache, query);
+    result = await Promise.race([
+      checkOnConnection(connection, cache, query),
+      new Promise<never>((_, reject) => {
+        socketError = reject;
+      }),
+    ]);
   } catch (error) {
-    // As `pool.query` does: a failed query never returns its connection to the pool.
+    connection.removeListener?.("error", onError);
+    // A failed check never returns its connection to the pool.
     connection.release(error instanceof Error ? error : true);
     throw error;
   }
-  // The driver remembers every name it parsed, so a connection whose evicted
-  // names fill the budget is closed rather than reused.
-  connection.release(cache.exhausted || cache.stats.closed);
+  connection.removeListener?.("error", onError);
+  // A connection whose server-side statements are unknown (a failed
+  // DEALLOCATE) is closed rather than reused.
+  connection.release(cache.stats.closed);
   return result;
 }
 

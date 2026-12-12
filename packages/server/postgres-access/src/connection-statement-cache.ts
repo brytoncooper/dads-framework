@@ -21,13 +21,23 @@ export type ConnectionStatementStats = {
 type Entry = { readonly name: string; readonly bytes: number };
 
 /**
+ * Retired names cost only driver-side memory (their SQL text), far less than
+ * the backend memory a resident statement holds, so churn may retire several
+ * budgets' worth before admission stops.
+ */
+export const RETIRED_BUDGET_MULTIPLE = 4;
+
+/**
  * Least-recently-used accounting of the named statements on ONE connection,
  * keyed by full SQL text. A name is issued once per connection and never
  * reused, so two texts can never share a name even across eviction and
  * readmission. The driver keeps its own name-to-text record of every statement
  * it parsed and offers no way to forget one; evicted texts therefore count as
- * retired bytes, and once those reach `maxBytesPerConnection` the cache admits
- * nothing new (`exhausted`) so the owner can retire the connection.
+ * retired bytes. Once those reach RETIRED_BUDGET_MULTIPLE times
+ * `maxBytesPerConnection` the cache admits nothing new (`exhausted`): it keeps
+ * naming its resident statements and runs every other text unnamed. A working
+ * set larger than the budget therefore degrades to a fixed resident set after
+ * bounded churn, instead of evicting forever or closing the connection.
  */
 export class ConnectionStatementCache {
   readonly #limits: PreparedCheckLimits;
@@ -53,9 +63,9 @@ export class ConnectionStatementCache {
     };
   }
 
-  /** True once retired names alone fill the per-connection byte budget. */
+  /** True once retired names reach their budget; no new text is admitted. */
   get exhausted(): boolean {
-    return this.#retiredBytes >= this.#limits.maxBytesPerConnection;
+    return this.#retiredBytes >= RETIRED_BUDGET_MULTIPLE * this.#limits.maxBytesPerConnection;
   }
 
   /** Stop naming statements on this connection; every later query runs unnamed. */

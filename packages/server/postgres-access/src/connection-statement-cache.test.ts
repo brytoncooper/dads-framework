@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConnectionStatementCache } from "./connection-statement-cache.js";
+import { ConnectionStatementCache, RETIRED_BUDGET_MULTIPLE } from "./connection-statement-cache.js";
 import { resolvePreparedCheckLimits } from "./prepared-statement-limits.js";
 
 const named = (sequence: number) => `s${String(sequence)}`;
@@ -41,16 +41,21 @@ describe("ConnectionStatementCache", () => {
     expect(statements.stats.statements).toBe(1);
   });
 
-  it("stops admitting new text once retired names fill the byte budget", () => {
-    const statements = cache({ maxStatementBytes: 10, maxStatementsPerConnection: 1, maxBytesPerConnection: 20 });
-    statements.admit("SELECT 001");
-    statements.admit("SELECT 002");
+  it("stops admitting new text once retired names reach their budget, keeping resident names", () => {
+    const statements = cache({ maxStatementBytes: 10, maxStatementsPerConnection: 1, maxBytesPerConnection: 10 });
+    const text = (index: number) => `SELECT ${String(index).padStart(3, "0")}`;
+    for (let index = 0; index < RETIRED_BUDGET_MULTIPLE; index += 1) statements.admit(text(index));
     expect(statements.exhausted).toBe(false);
-    statements.admit("SELECT 003");
+    statements.admit(text(RETIRED_BUDGET_MULTIPLE));
     expect(statements.exhausted).toBe(true);
-    expect(statements.admit("SELECT 004")).toEqual({ kind: "unnamed" });
-    // The retained statement keeps its name.
-    expect(statements.admit("SELECT 003")).toEqual({ kind: "named", name: "s2", evicted: [] });
+    expect(statements.stats.retiredBytes).toBe(RETIRED_BUDGET_MULTIPLE * 10);
+    expect(statements.admit(text(99))).toEqual({ kind: "unnamed" });
+    // The resident statement keeps its name.
+    expect(statements.admit(text(RETIRED_BUDGET_MULTIPLE))).toEqual({
+      kind: "named",
+      name: `s${String(RETIRED_BUDGET_MULTIPLE)}`,
+      evicted: [],
+    });
   });
 
   it("never sends one name for two texts, even if the namer collides", () => {

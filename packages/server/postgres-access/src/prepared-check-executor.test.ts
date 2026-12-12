@@ -199,18 +199,73 @@ describe("preparePostgresChecks on a pool", () => {
     expect(pool.direct).toEqual([{ text: "SELECT 3" }]);
   });
 
-  it("closes a connection whose retired names fill its byte budget", async () => {
+  it("keeps a churned connection in the pool, naming only its resident statement", async () => {
     const connection = fakeConnection();
     const limits = resolvePreparedCheckLimits({
       maxStatementBytes: 8,
       maxStatementsPerConnection: 1,
-      maxBytesPerConnection: 16,
+      maxBytesPerConnection: 8,
     });
+    const check = requireCheck(createPreparedCheckExecutor(fakePool([connection]), limits, (n) => `s${String(n)}`));
+    for (let index = 0; index < 8; index += 1) await check({ text: `SELECT ${String(index)}` });
+    expect(connection.released.every((destroy) => destroy === false)).toBe(true);
+    // Four retirements fill the retired budget; later shapes run unnamed.
+    expect(connection.sent.filter((query) => query.name !== undefined).map(({ name }) => name)).toEqual([
+      "s0",
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+    ]);
+    await check({ text: "SELECT 4" });
+    expect(connection.sent.at(-1)).toEqual({ text: "SELECT 4", name: "s4" });
+  });
+
+  it("destroys a pooled connection after a failed DEALLOCATE", async () => {
+    const connection = fakeConnection((query) => query.text.startsWith("DEALLOCATE"));
+    const limits = resolvePreparedCheckLimits({ maxStatementsPerConnection: 1 });
     const check = requireCheck(createPreparedCheckExecutor(fakePool([connection]), limits, (n) => `s${String(n)}`));
     await check({ text: "SELECT 1" });
     await check({ text: "SELECT 2" });
-    await check({ text: "SELECT 3" });
-    expect(connection.released).toEqual([false, false, true]);
+    expect(connection.released).toEqual([false, true]);
+  });
+
+  it("rejects the check and destroys the connection on a socket error event", async () => {
+    const listeners: ((error: Error) => void)[] = [];
+    const connection = {
+      ...fakeConnection(),
+      query: () => new Promise<never>(() => undefined),
+      once(_event: "error", listener: (error: Error) => void) {
+        listeners.push(listener);
+      },
+      removeListener(_event: "error", listener: (error: Error) => void) {
+        listeners.splice(listeners.indexOf(listener), 1);
+      },
+    };
+    const released: (Error | boolean | undefined)[] = [];
+    connection.release = (destroy) => {
+      released.push(destroy);
+    };
+    const check = requireCheck(
+      createPreparedCheckExecutor(fakePool([connection]), DEFAULT_PREPARED_CHECK_LIMITS, String),
+    );
+    const pending = check({ text: "SELECT 1" });
+    await Promise.resolve();
+    await Promise.resolve();
+    const socket = new Error("ECONNRESET");
+    for (const listener of [...listeners]) listener(socket);
+    await expect(pending).rejects.toBe(socket);
+    expect(released).toEqual([socket]);
+    expect(listeners).toEqual([]);
+  });
+
+  it("treats a direct pg.Client as one connection, not a pool", async () => {
+    const connection = { ...fakeConnection(), processID: 42, connect: () => Promise.reject(new Error("connected")) };
+    const check = requireCheck(
+      createPreparedCheckExecutor(connection, DEFAULT_PREPARED_CHECK_LIMITS, (n) => `s${String(n)}`),
+    );
+    await check({ text: "SELECT 1" });
+    expect(connection.sent).toEqual([{ text: "SELECT 1", name: "s0" }]);
   });
 
   it("destroys the connection when a check fails, as pool.query does", async () => {

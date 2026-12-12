@@ -1,4 +1,5 @@
 import { startUnmigratedTestPostgres, type TestPostgres } from "@dads-framework/postgres/testing";
+import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPreparedCheckExecutor, preparedStatementStats } from "./prepared-check-executor.js";
 import { resolvePreparedCheckLimits } from "./prepared-statement-limits.js";
@@ -95,6 +96,29 @@ describe("prepared checks on a real connection", () => {
       expect((await check({ text: shape(2), values: ["2"] })).rows).toEqual([{ allowed: true }]);
     } finally {
       client.release(true);
+    }
+  });
+  it("rejects a check whose pooled backend is terminated, without an unhandled error", async () => {
+    // A plain pg Pool: no listeners from the test pool helpers.
+    const pool = new Pool({ connectionString: postgres.connectionString, max: 1 });
+    pool.on("error", () => undefined);
+    try {
+      const executor = createPreparedCheckExecutor(pool, resolvePreparedCheckLimits(), (n) => `dad_kill_${String(n)}`);
+      const check = executor.queryCheck?.bind(executor);
+      if (check === undefined) throw new Error("Expected named checks");
+      const pending = check({ text: "SELECT pg_sleep(10) IS NULL AS allowed" });
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const killed = await postgres.pool.query<{ killed: boolean }>(
+          "SELECT pg_terminate_backend(pid) AS killed FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep(10)%' AND pid <> pg_backend_pid()",
+        );
+        if (killed.rows.length > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await expect(pending).rejects.toThrow();
+      // The pool replaces the destroyed connection and keeps answering.
+      expect((await check({ text: shape(3), values: ["3"] })).rows).toEqual([{ allowed: true }]);
+    } finally {
+      await pool.end();
     }
   });
 });

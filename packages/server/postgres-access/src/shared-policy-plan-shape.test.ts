@@ -10,6 +10,7 @@ import {
   tupleHops,
 } from "../test-support/sql-plan-shape.js";
 import { compileAccessPolicy } from "./compile-access-policy.js";
+import { compilePostgresFilter, validatePostgresFilterQuery } from "./policy/compile-filter.js";
 import {
   compilePostgresCheck,
   compilePostgresCheckMany,
@@ -148,6 +149,32 @@ describe("defect 3b: large point checks are seeded with the requested resource",
   it("defect 3b: every hop is keyed by a candidate's resource id and kind", () => {
     expect(hops.filter((hop) => !/resource_id = (?:source|current_row)\.resource_id/.test(hop))).toEqual([]);
     expect(hops.filter((hop) => !/through_tuple_\d+\.resource_kind/.test(hop))).toEqual([]);
+  });
+});
+
+describe("defect 8: a scoped filter never drops scopeColumns for a shared actor-first set", () => {
+  // execution#discover is far past the 16 KB inline threshold.
+  const request = { subject: user, resourceType: E.execution, permission: "discover" };
+  const scoped = compilePostgresFilter(
+    model,
+    "plan",
+    request,
+    validatePostgresFilterQuery({ ...request, idColumn: "x.id", scopeColumns: { order: "x.order_id" } }),
+  );
+  const plain = compilePostgresFilter(
+    model,
+    "plan",
+    request,
+    validatePostgresFilterQuery({ ...request, idColumn: "x.id" }),
+  );
+
+  it("precondition: the unscoped filter takes the shared actor-first plan", () => {
+    expect(plain.sql).toMatch(/point_policy_\d+\(resource_kind, resource_id\) AS MATERIALIZED/);
+  });
+
+  it("defect 8: the scoped filter is decided per candidate row instead", () => {
+    expect(scoped.sql).not.toMatch(/point_policy_\d+\(resource_kind, resource_id\) AS MATERIALIZED/);
+    expect(scoped.sql).toContain("(x.id)::text AS resource_id");
   });
 });
 

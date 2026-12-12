@@ -237,7 +237,10 @@ describe("PostgresAuthorization.compileFilter (unit)", () => {
     });
     expect(filter.sql).toContain("(d.workspace_id)::text IN (");
     expect(filter.sql).toContain("(d.id)::text IN (");
-    expect(filter.sql).toContain("(d.id)::text NOT IN (");
+    // The exclusion is decided per candidate row, never enumerated as a NOT IN set.
+    expect(filter.sql).toContain("AND NOT EXISTS (WITH RECURSIVE");
+    expect(filter.sql).toContain("(d.id)::text AS resource_id");
+    expect(filter.sql).not.toContain("NOT IN (");
   });
 
   it("resolveFilter prunes empty branches, returns FALSE on zero access, and applies exclusions with paramOffset", async () => {

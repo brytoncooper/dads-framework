@@ -7,6 +7,8 @@ import type {
   NormalizedResourceLookup,
 } from "./policy-model.js";
 import { deriveAutoScopeColumns } from "./column-relations.js";
+import { candidateDemandPredicate, type CandidateDemandInput } from "./candidate-demand-predicate.js";
+import type { SqlReference } from "./compile-forward-policy.js";
 import { compileReverseExpressionQuery, compileReversePermission } from "./compile-reverse-policy.js";
 import { compileSharedFilter, SHARED_POLICY_BYTE_THRESHOLD } from "./compile-shared-point-check.js";
 import { buildSubjectReachabilityScope, collectReferencedRelationsForPermission } from "./expression-sharing.js";
@@ -128,6 +130,7 @@ export function compilePostgresFilter(
   const namespaceSql = builder.lazyValue(namespace);
   const subjectTypeSql = builder.value(request.subject.type);
   const subjectIdSql = builder.value(request.subject.id);
+  const subject: SqlReference = { type: subjectTypeSql, id: subjectIdSql, entity: request.subject.type };
   const scope = buildSubjectReachabilityScope(
     model,
     collectReferencedRelationsForPermission(model, request.resourceType, request.permission),
@@ -158,12 +161,13 @@ export function compilePostgresFilter(
           idColumn: options.idColumn,
           scopeColumns: options.scopeColumns,
           wrapSemiJoin,
+          subject,
         },
         definition.expression,
       );
       if (scopedSql !== undefined) {
         return Buffer.byteLength(scopedSql) > SHARED_POLICY_BYTE_THRESHOLD
-          ? compileSharedFilter(model, namespace, request, options)
+          ? compileCandidateFilter(model, namespace, request, options)
           : Object.freeze({ sql: scopedSql, values: builder.values });
       }
     }
@@ -176,15 +180,46 @@ export function compilePostgresFilter(
     request.resourceType,
     request.permission,
     new Set(),
-    { deduplicate: false },
+    { deduplicate: false, subject },
   );
   if (Buffer.byteLength(allowedResourceIds) > SHARED_POLICY_BYTE_THRESHOLD) {
-    return compileSharedFilter(model, namespace, request, options);
+    // A scoped filter never drops its scope for an actor-first set of every allowed id.
+    return options.scopeColumns === undefined
+      ? compileSharedFilter(model, namespace, request, options)
+      : compileCandidateFilter(model, namespace, request, options);
   }
   return Object.freeze({
     sql: wrapSemiJoin(options.idColumn, allowedResourceIds),
     values: builder.values,
   });
+}
+
+/** The permission decided per candidate row, resource-first, on a fresh parameter list. */
+function compileCandidateFilter(
+  model: AuthorizationModelDefinition,
+  namespace: string,
+  request: NormalizedResourceLookup,
+  options: ValidatedPostgresFilterInput,
+): PostgresAccessFilter {
+  const builder = new QueryBuilder(options.paramOffset);
+  const sql = candidateDemandPredicate(
+    {
+      model,
+      builder,
+      namespace: builder.lazyValue(namespace),
+      subject: {
+        entity: request.subject.type,
+        kind: builder.value(request.subject.type),
+        id: builder.value(request.subject.id),
+      },
+      entity: request.resourceType,
+      idColumn: options.idColumn,
+    },
+    { permission: request.permission },
+  );
+  return sql === "FALSE"
+    ? Object.freeze({ sql, values: [] })
+    : Object.freeze({ sql: `(${sql})`, values: builder.values });
 }
 
 type PostgresScopedContext = {
@@ -195,7 +230,19 @@ type PostgresScopedContext = {
   readonly idColumn: string;
   readonly scopeColumns: Readonly<Record<string, string>>;
   readonly wrapSemiJoin: (column: string, innerSql: string, negated?: boolean) => string;
+  readonly subject: SqlReference;
 };
+
+function candidateInput(ctx: PostgresScopedContext): CandidateDemandInput {
+  return {
+    model: ctx.model,
+    builder: ctx.builder,
+    namespace: ctx.namespaceSql,
+    subject: { entity: ctx.subject.entity, kind: ctx.subject.type, id: ctx.subject.id },
+    entity: ctx.entity,
+    idColumn: ctx.idColumn,
+  };
+}
 
 function tryCompileScopedPostgresExpression(
   ctx: PostgresScopedContext,
@@ -204,16 +251,9 @@ function tryCompileScopedPostgresExpression(
   if (expression.kind === "exclude") {
     const includeSql = tryCompileScopedPostgresExpression(ctx, expression.include);
     if (includeSql === undefined) return undefined;
-    const excludeIds = compileReverseExpressionQuery(
-      ctx.model,
-      ctx.builder,
-      ctx.namespaceSql,
-      ctx.entity,
-      expression.exclude,
-      new Set(),
-      { deduplicate: false },
-    );
-    return `(${includeSql} AND ${ctx.wrapSemiJoin(ctx.idColumn, excludeIds, true)})`;
+    // Decided per candidate: the excluded set is never enumerated actor-first.
+    const excluded = candidateDemandPredicate(candidateInput(ctx), { expression: expression.exclude });
+    return `(${includeSql} AND NOT ${excluded})`;
   }
   if (expression.kind === "through") {
     const column = ctx.scopeColumns[expression.relation];
@@ -228,7 +268,7 @@ function tryCompileScopedPostgresExpression(
       target.entity,
       target.permission,
       new Set(),
-      { deduplicate: false },
+      { deduplicate: false, subject: ctx.subject },
     );
     return ctx.wrapSemiJoin(column, allowedScopes);
   }
@@ -261,7 +301,7 @@ function tryCompileScopedPostgresAnyOf(
       ctx.entity,
       restExpr,
       new Set(),
-      { deduplicate: false },
+      { deduplicate: false, subject: ctx.subject },
     );
     scopedParts.push(ctx.wrapSemiJoin(ctx.idColumn, restIds));
   }

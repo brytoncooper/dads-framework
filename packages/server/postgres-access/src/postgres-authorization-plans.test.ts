@@ -169,7 +169,9 @@ describe("PostgresAuthorization query templates", () => {
           () => Promise.resolve(rows),
           () => compilePostgresFilter(compiled, "ns", request, validated),
         );
-        if (scopeColumns !== undefined) expect(direct.sql).toContain("= ANY(");
+        // This plan is too large to resolve; a scoped filter then falls back to a
+        // per-candidate check instead of dropping scopeColumns for a shared set.
+        if (scopeColumns !== undefined) expect(direct.sql).toContain("(d.id)::text AS resource_id");
         expect(await authorization.resolveFilter(query)).toEqual(direct);
         expect(authorization.compileFilter(query)).toEqual(compilePostgresFilter(compiled, "ns", request, validated));
       }

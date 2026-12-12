@@ -1,13 +1,13 @@
 {
   "name": "@dads-fixture/boundary-verification",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
-    "@dads-framework/access": "0.6.6"
+    "@dads-framework/access": "0.6.7"
   },
   "scripts": {
     "build": "tsc -b",

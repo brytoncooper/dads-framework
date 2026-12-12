@@ -4,6 +4,28 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.7] - 2026-12-12
+
+### Changed
+
+- **`@dads-framework/postgres-access` access semantics now match the Lean specification and SpiceDB schema rules:**
+  - Relationship tuples whose resource or subject kind is not declared by the policy never grant access (for example rows written directly with SQL).
+  - Userset tuples (`subject#relation`) on relations whose schema does not allow that userset never grant access.
+  - Both rules hold on every read path (`check()`, `checkMany()`, `lookupResources()`, `lookupSubjects()`, `compileFilter()`, `resolveFilter()`) and are proven against the Lean oracle by the differential fuzzers.
+
+### Fixed
+
+- **`@dads-framework/postgres-access` performance on large multi-party ReBAC schemas** (measured on a 451-permission enterprise schema on Docker Postgres with JIT enabled; p95 now 3–14 ms per scenario, down from 30 ms–1.6 s, and mixed `checkMany()` batches no longer take seconds):
+  - Point checks start from the requested resource and walk toward the subject instead of expanding everything the subject can reach.
+  - `checkMany()` compiles one shared, preparable plan per policy and subject type instead of inlining every item.
+  - `-` (exclusion) and `&` (intersection) over wildcard relations are decided per candidate row rather than by materialising the whole wildcard set.
+  - Scoped `compileFilter()` / `resolveFilter()` predicates are set-based (allowed scope ids computed once per statement) and keep honouring `scopeColumns`; no correlated per-row subqueries, so planner cost stays below `jit_above_cost`.
+  - `lookupResources()` deduplicates once at the root instead of at every branch.
+  - Plan-template cache keys include the pruned subject types, so a cached plan is never reused for a different subject type.
+  - Plans pruned to nothing no longer emit orphaned bind parameters (`could not determine data type of parameter $N`).
+- **`preparePostgresChecks()` prepared-statement limits** are now enforced per connection with least-recently-used eviction (`DEALLOCATE`): defaults are a 16 KiB maximum named statement, 128 statements, and 256 KiB of statement text per connection (`PreparedCheckLimits`). A connection whose server-side statements become unknown stops naming statements, and socket errors on a checked-out connection reject the check instead of surfacing as unhandled `error` events.
+- **`lookupSubjects()`** caches its compiled SQL per policy shape.
+
 ## [0.6.6] - 2026-12-10
 
 ### Changed

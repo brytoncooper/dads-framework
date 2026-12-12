@@ -102,7 +102,7 @@ async function filterCost(
     idColumn: "o.id",
     ...(scoped ? { scopeColumns: ENTERPRISE_ORDER_SCOPE_COLUMNS } : {}),
   });
-  return estimatedCost({ text: `SELECT o.id FROM bench_orders o WHERE ${filter.sql}`, values: filter.values });
+  return estimatedCost({ text: `SELECT o.id FROM bench_orders o WHERE ${filter.sql}`, values: [...filter.values] });
 }
 
 describe("planner cost of tenant authorization statements stays under jit_above_cost", () => {

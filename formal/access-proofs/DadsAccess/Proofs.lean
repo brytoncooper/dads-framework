@@ -10,7 +10,7 @@ soundness of Dads's ReBAC semantics and compiler optimizations:
 1. `expired_tuple_not_active` & `expired_tuple_absent_from_active`
 2. `unknown_perm_fails_closed` & `unknown_perm_lookup_empty`
 3. `throughAll_vacuous_fails_closed`
-4. `per_relation_userset_shortcut_sound`
+4. `per_relation_userset_shortcut_sound` & `admissible_of_store_valid`
 5. `forward_reverse_equiv` & `compileFilter_row_equiv`
 6. `scope_columns_through_sound`, `scope_columns_anyOf_unless_sound`, & `multi_scope_columns_sound`
 7. `resolve_filter_branch_pruning_sound` & `resolve_filter_empty_false`
@@ -79,34 +79,63 @@ theorem throughAll_vacuous_fails_closed (store : List Tuple) (now : Timestamp)
 /-! ## 4. Per-relation userset shortcut soundness -/
 
 /--
-When the tuple store satisfies schema validation (`StoreValid m store`) and
-relation `(e, r)` declares no `subjectSet` targets (`RelationNoUserset m e r`),
+When relation `(e, r)` declares no `subjectSet` targets (`RelationNoUserset m e r`),
 direct primary-key membership (`directMember`) is 100% equivalent to full
-recursive userset membership (`UsersetMember`).
+recursive userset membership (`UsersetMember`) on ANY store — including raw,
+schema-invalid rows — because a userset tuple on such a relation is never
+admissible (`tupleAdmissible`).
 -/
 theorem per_relation_userset_shortcut_sound (m : AccessModel) (store : List Tuple)
     (now : Timestamp) (a : Actor) (e : EntityName) (id : ObjId) (r : RelName)
-    (hvalid : StoreValid m store) (hno : RelationNoUserset m e r) :
-    UsersetMember store now a e id r ↔ directMember store now a e id r = true := by
+    (hno : RelationNoUserset m e r) :
+    UsersetMember m store now a e id r ↔ directMember store now a e id r = true := by
   constructor
   · intro hmem
     cases hmem with
     | direct hdir => exact hdir
     | step hex _ =>
-        rcases hex with ⟨t, htActive, hkind, _, hrel, hsubj⟩
-        have htMem : t ∈ store := (List.mem_filter.mp htActive).1
-        rcases hvalid t htMem with ⟨rd, hfind, tgt, htgtMem, hmatch⟩
-        rw [hkind, hrel] at hfind
-        rw [hsubj] at hmatch
-        cases tgt with
-        | entity tk =>
-            simp [Subject.matchesTarget] at hmatch
-        | wildcard tk =>
-            simp [Subject.matchesTarget] at hmatch
-        | subjectSet tk tr =>
-            exact False.elim (hno rd hfind (.subjectSet tk tr) htgtMem tk tr rfl)
+        rcases hex with ⟨t, _, hadm, hkind, _, hrel, hsubj⟩
+        unfold tupleAdmissible at hadm
+        rw [hsubj, hkind, hrel] at hadm
+        cases hfind : m.findRel e r with
+        | none =>
+            rw [hfind] at hadm
+            exact Bool.noConfusion hadm
+        | some rd =>
+            rw [hfind] at hadm
+            dsimp only at hadm
+            rcases List.any_eq_true.mp hadm with ⟨tgt, htgtMem, hmatch⟩
+            cases tgt with
+            | entity tk =>
+                simp [Subject.matchesTarget] at hmatch
+            | wildcard tk =>
+                simp [Subject.matchesTarget] at hmatch
+            | subjectSet tk tr =>
+                exact False.elim (hno rd hfind (.subjectSet tk tr) htgtMem tk tr rfl)
   · intro hdir
     exact UsersetMember.direct hdir
+
+/--
+Schema-valid stores lose nothing to admissibility: every stored tuple that
+passes write validation (`StoreValid`) is admissible, so `admissibleTuples` is
+the identity on them.
+-/
+theorem admissible_of_store_valid (m : AccessModel) (store : List Tuple)
+    (hvalid : StoreValid m store) : admissibleTuples m store = store := by
+  unfold admissibleTuples
+  rw [List.filter_eq_self]
+  intro t htMem
+  rcases hvalid t htMem with ⟨rd, hfind, tgt, htgtMem, hmatch⟩
+  unfold tupleAdmissible
+  cases hs : t.subject with
+  | direct _ _ => rfl
+  | wildcard _ => rfl
+  | subjectSet sk sid sr =>
+      dsimp only
+      rw [hfind]
+      dsimp only
+      rw [← hs]
+      exact List.any_eq_true.mpr ⟨tgt, htgtMem, hmatch⟩
 
 /-! ## 5. Forward ↔ Reverse equivalence (`check` ≡ `lookupResources` ≡ `compileFilter`) -/
 
@@ -348,7 +377,7 @@ theorem stepPermVal_monotone (m : AccessModel) (store : List Tuple)
       rw [hfind] at hP
       dsimp only at hP ⊢
       have hmem : defn ∈ m.permissions := List.mem_of_find?_eq_some hfind
-      exact evalExprWith_monotone store now a P Q hPQ e id defn.expr (hmono defn hmem) hP
+      exact evalExprWith_monotone (admissibleTuples m store) now a P Q hPQ e id defn.expr (hmono defn hmem) hP
 
 /--
 Kleene ascending chain theorem: starting from `⊥`, `iterPermVal` grows
@@ -651,15 +680,26 @@ theorem revocation_no_escalation (m : AccessModel) (store : List Tuple)
       exact Bool.noConfusion h
   | k + 1 => by
       intro e id p h
-      have hsub : ∀ t ∈ store.filter keep, t ∈ store := fun t ht => (List.mem_filter.mp ht).1
-      have hlen : (activeTuples (store.filter keep) now).length ≤ (activeTuples store now).length := by
+      have hcommAdm : admissibleTuples m (store.filter keep) = (admissibleTuples m store).filter keep := by
+        unfold admissibleTuples
+        rw [List.filter_filter, List.filter_filter]
+        congr 1
+        funext t
+        exact Bool.and_comm (tupleAdmissible m t) (keep t)
+      have hsub : ∀ t ∈ admissibleTuples m (store.filter keep), t ∈ admissibleTuples m store := by
+        intro t ht
+        rw [hcommAdm] at ht
+        exact (List.mem_filter.mp ht).1
+      have hlen : (activeTuples (admissibleTuples m (store.filter keep)) now).length ≤
+          (activeTuples (admissibleTuples m store) now).length := by
+        rw [hcommAdm]
         unfold activeTuples
         rw [List.filter_filter]
         have hcomm : (fun t => tupleActive now t && keep t) = (fun t => keep t && tupleActive now t) := by
           funext t
           exact Bool.and_comm (tupleActive now t) (keep t)
         rw [hcomm, ← List.filter_filter]
-        exact List.length_filter_le keep (store.filter (tupleActive now))
+        exact List.length_filter_le keep ((admissibleTuples m store).filter (tupleActive now))
       unfold iterPermVal stepPermVal at h ⊢
       cases hfind : m.findPerm e p with
       | none => rw [hfind] at h; exact Bool.noConfusion h
@@ -667,7 +707,7 @@ theorem revocation_no_escalation (m : AccessModel) (store : List Tuple)
           rw [hfind] at h
           dsimp only at h ⊢
           have hmem : defn ∈ m.permissions := List.mem_of_find?_eq_some hfind
-          exact evalExprWith_monotone_store (store.filter keep) store now a
+          exact evalExprWith_monotone_store (admissibleTuples m (store.filter keep)) (admissibleTuples m store) now a
             (iterPermVal m (store.filter keep) now a k)
             (iterPermVal m store now a k)
             hsub hlen

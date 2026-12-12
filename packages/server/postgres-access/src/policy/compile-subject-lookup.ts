@@ -8,6 +8,7 @@ import type {
 import { analyzePermissionCycles, type PermissionCyclePlan } from "./permission-cycles.js";
 import { compileRecursiveSubjectLookup, type SubjectResourceRef } from "./compile-recursive-subjects.js";
 import { findColumnRelation } from "./column-relations.js";
+import { admissibleUsersetPredicate } from "./userset-edges.js";
 import {
   type LazySqlParam,
   notExpired,
@@ -138,6 +139,7 @@ function compileRelationSubjects(context: SubjectContext, resource: SubjectResou
         AND tuple.relation = requested_relation.relation
         AND tuple.subject_is_wildcard = false
         AND tuple.subject_relation <> ''
+        AND ${admissibleUsersetPredicate("tuple", builder.usersetEdges(context.model))}
         AND ${notExpired("tuple")}
       OFFSET 0
     ) child

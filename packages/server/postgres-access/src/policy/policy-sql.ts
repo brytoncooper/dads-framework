@@ -7,6 +7,7 @@ import type {
 import type { PostgresValue } from "../postgres-types.js";
 import { findColumnRelation } from "./column-relations.js";
 import type { RelationPair, SubjectReachabilityScope } from "./subject-reachability-scope.js";
+import { admissibleUsersetPredicate, bindUsersetEdges, type UsersetEdgePlaceholders } from "./userset-edges.js";
 
 /** The single relationship table every compiled policy statement reads. */
 export const TUPLES = "dad_authorization_relationship";
@@ -40,6 +41,7 @@ export class QueryBuilder {
   #throughAliasCount = 0;
   #cteAliasCount = 0;
   #hasRecursive = false;
+  #usersetEdges: UsersetEdgePlaceholders | undefined;
 
   constructor(paramOffset = 1) {
     this.#paramOffset = paramOffset;
@@ -69,6 +71,12 @@ export class QueryBuilder {
 
   markRecursive(): void {
     this.#hasRecursive = true;
+  }
+
+  /** The model's declared userset edges, bound once per statement. */
+  usersetEdges(model: AuthorizationModelDefinition): UsersetEdgePlaceholders {
+    this.#usersetEdges ??= bindUsersetEdges(model, (value) => this.value(value));
+    return this.#usersetEdges;
   }
 
   throughAlias(): string {
@@ -143,8 +151,9 @@ export function relationTargetCapabilities(
   const definition = model.relations.find(
     (candidate) => candidate.entity === entity && candidate.wireName === relation,
   );
+  // An undeclared relation admits no userset tuple (Lean `tupleAdmissible`).
   if (definition === undefined) {
-    return { allowsUsersets: true, allowsWildcards: true };
+    return { allowsUsersets: false, allowsWildcards: true };
   }
   return {
     allowsUsersets: definition.targets.some((target) => target.kind === "subject-set"),
@@ -203,7 +212,8 @@ export function compiledRelationCheck(
       allowsWildcards,
     );
   }
-  return relationMembershipCheck(namespaceSql, subjectKind, subjectId, resourceKind, resourceId, relationSql);
+  const edges = builder.usersetEdges(model);
+  return relationMembershipCheck(namespaceSql, subjectKind, subjectId, resourceKind, resourceId, relationSql, edges);
 }
 
 /** Direct primary-key membership check when a relation has no userset targets. */
@@ -258,12 +268,9 @@ function directSubjectMatchCondition(
   subjectId: string,
   builder: QueryBuilder | undefined,
   scope: SubjectReachabilityScope | undefined,
-): { readonly directPredicate: string; readonly directRelParam: string | undefined } {
+): string {
   if (scope === undefined || builder === undefined) {
-    return {
-      directPredicate: `((direct_tuple.subject_is_wildcard = false AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ${subjectId}) OR (direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ''))`,
-      directRelParam: undefined,
-    };
+    return `((direct_tuple.subject_is_wildcard = false AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ${subjectId}) OR (direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ''))`;
   }
   const directRelParam = builder.value([...scope.directRelations]);
   const concrete = `(direct_tuple.subject_is_wildcard = false AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = ${subjectId} AND direct_tuple.relation = ANY(${directRelParam}::text[]))`;
@@ -274,7 +281,7 @@ function directSubjectMatchCondition(
     (arm) =>
       `(direct_tuple.subject_is_wildcard = true AND direct_tuple.subject_kind = ${subjectKind} AND direct_tuple.subject_id = '' AND ${arm})`,
   );
-  return { directPredicate: `(${[concrete, ...wildcards].join(" OR ")})`, directRelParam };
+  return `(${[concrete, ...wildcards].join(" OR ")})`;
 }
 
 /** `alias.resource_kind = $kind AND alias.relation = ANY($relations)`, one arm per distinct kind. */
@@ -301,7 +308,7 @@ export function directSubjectReachability(
   scope?: SubjectReachabilityScope,
 ): string {
   const columnBranches = columnRelationDirectBranches(columnRelations, builder, subjectKind, subjectId);
-  const { directPredicate } = directSubjectMatchCondition(subjectKind, subjectId, builder, scope);
+  const directPredicate = directSubjectMatchCondition(subjectKind, subjectId, builder, scope);
   return `subject_reachable(resource_kind, resource_id, relation) AS (
       SELECT direct_tuple.resource_kind, direct_tuple.resource_id, direct_tuple.relation
       FROM ${TUPLES} direct_tuple
@@ -314,30 +321,25 @@ export function directSubjectReachability(
 
 /**
  * Reach all non-expired relationship usersets containing a concrete subject.
- * With a scope, only rows on a reachable userset `(resource_kind, relation)`
- * recurse; a scope with no reachable usersets needs no recursion at all.
+ * Only rows on a reachable userset `(resource_kind, relation)` recurse, and
+ * only into admissible userset tuples (declared userset edges); a scope with
+ * no reachable usersets needs no recursion at all.
  */
 export function subjectReachability(
   namespace: string,
   subjectKind: string,
   subjectId: string,
-  columnRelations?: readonly CompiledColumnRelation[],
-  builder?: QueryBuilder,
-  scope?: SubjectReachabilityScope,
+  model: AuthorizationModelDefinition,
+  builder: QueryBuilder,
+  scope: SubjectReachabilityScope,
 ): string {
-  if (scope !== undefined && builder !== undefined && scope.usersetRelations.length === 0) {
-    return directSubjectReachability(namespace, subjectKind, subjectId, columnRelations, builder, scope);
+  if (scope.usersetRelations.length === 0) {
+    return directSubjectReachability(namespace, subjectKind, subjectId, model.columnRelations, builder, scope);
   }
-  const columnBranches = columnRelationDirectBranches(columnRelations, builder, subjectKind, subjectId);
-  const { directPredicate, directRelParam } = directSubjectMatchCondition(subjectKind, subjectId, builder, scope);
-  const parentRelFilter =
-    directRelParam === undefined ? "" : `\n          AND tuple.relation = ANY(${directRelParam}::text[])`;
-  const usersetArms =
-    scope !== undefined && builder !== undefined
-      ? relationPairArms("child_relation", scope.usersetRelations, builder)
-      : [];
-  const usersetFilter =
-    usersetArms.length > 0 ? `\n      WHERE ${usersetArms.map((arm) => `(${arm})`).join(" OR ")}` : "";
+  const columnBranches = columnRelationDirectBranches(model.columnRelations, builder, subjectKind, subjectId);
+  const directPredicate = directSubjectMatchCondition(subjectKind, subjectId, builder, scope);
+  const usersetArms = relationPairArms("child_relation", scope.usersetRelations, builder);
+  const admissible = admissibleUsersetPredicate("tuple", builder.usersetEdges(model));
   return `subject_reachable(resource_kind, resource_id, relation) AS (
       SELECT direct_tuple.resource_kind, direct_tuple.resource_id, direct_tuple.relation
       FROM ${TUPLES} direct_tuple
@@ -356,10 +358,12 @@ export function subjectReachability(
           AND tuple.subject_id = child_relation.resource_id
           AND tuple.subject_relation = child_relation.relation
           AND tuple.subject_is_wildcard = false
-          AND tuple.subject_relation <> ''${parentRelFilter}
+          AND tuple.subject_relation <> ''
+          AND ${admissible}
           AND ${notExpired("tuple")}
         OFFSET 0
-      ) parent${usersetFilter}
+      ) parent
+      WHERE ${usersetArms.map((arm) => `(${arm})`).join(" OR ")}
     )`;
 }
 
@@ -374,6 +378,7 @@ export function relationMembershipCheck(
   resourceKind: string,
   resourceId: string,
   relationSql: string,
+  edges: UsersetEdgePlaceholders,
 ): string {
   return `EXISTS (WITH RECURSIVE requested(resource_kind, resource_id, relation) AS (
     VALUES (${resourceKind}, ${resourceId}, ${relationSql})
@@ -389,6 +394,7 @@ export function relationMembershipCheck(
         AND tuple.relation = requested_relation.relation
         AND tuple.subject_is_wildcard = false
         AND tuple.subject_relation <> ''
+        AND ${admissibleUsersetPredicate("tuple", edges)}
         AND ${notExpired("tuple")}
       OFFSET 0
     ) child

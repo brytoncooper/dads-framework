@@ -24,8 +24,8 @@ export type SubjectReachabilityScope = {
  * given as `permissionIdentity(entity, relation)` keys. Starting from those
  * pairs it follows only the `subject-set` targets they declare, so userset
  * recursion and wildcard reads stay on the `(resource_kind, relation)` pairs
- * the queried permission can actually reach. An undeclared pair fails open: it
- * keeps its wildcard read and pulls in every declared userset target.
+ * the queried permission can actually reach. An undeclared pair keeps its
+ * wildcard read but never recurses: it admits no userset tuple.
  */
 export function buildSubjectReachabilityScope(
   model: AuthorizationModelDefinition,
@@ -36,7 +36,7 @@ export function buildSubjectReachabilityScope(
   for (const relation of model.relations) {
     declared.set(permissionIdentity(relation.entity, relation.wireName), relation);
   }
-  const { needed, usersets } = closeOverUsersets(model, declared, referencedRelations);
+  const { needed, usersets } = closeOverUsersets(declared, referencedRelations);
   const wildcards = [...needed].filter((identity) => {
     const relation = declared.get(identity);
     return relation === undefined || relation.targets.some((target) => matchesWildcard(target, subjectType));
@@ -49,24 +49,17 @@ export function buildSubjectReachabilityScope(
 }
 
 function closeOverUsersets(
-  model: AuthorizationModelDefinition,
   declared: ReadonlyMap<string, CompiledAuthorizationRelation>,
   referencedRelations: ReadonlySet<string>,
 ): { readonly needed: ReadonlySet<string>; readonly usersets: ReadonlySet<string> } {
   const needed = new Set<string>();
   const usersets = new Set<string>();
   const pending = [...referencedRelations];
-  let expandedUndeclared = false;
   for (let identity = pending.pop(); identity !== undefined; identity = pending.pop()) {
     if (needed.has(identity)) continue;
     needed.add(identity);
-    const relation = declared.get(identity);
-    let targets: readonly CompiledAuthorizationRelationTarget[] = relation?.targets ?? [];
-    if (relation === undefined && !expandedUndeclared) {
-      expandedUndeclared = true;
-      targets = model.relations.flatMap((candidate) => candidate.targets);
-    }
-    for (const target of targets) {
+    // An undeclared relation admits no userset tuple, so it adds no recursion.
+    for (const target of declared.get(identity)?.targets ?? []) {
       if (target.kind !== "subject-set") continue;
       const userset = permissionIdentity(target.entity, target.relation);
       usersets.add(userset);

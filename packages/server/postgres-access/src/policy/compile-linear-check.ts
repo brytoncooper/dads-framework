@@ -6,6 +6,7 @@ import type {
 import type { CompiledAuthorizationQuery } from "./compile-postgres-policy.js";
 import { findColumnRelation } from "./column-relations.js";
 import { notExpired, permissionIdentity, resolveArrowTargets, TUPLES } from "./policy-sql.js";
+import { admissibleUsersetPredicate, declaredUsersetEdges } from "./userset-edges.js";
 
 const MIN_FUSED_ARROWS = 4;
 const MAX_FUSED_ARROWS = 32;
@@ -22,13 +23,22 @@ export function compileLinearCheck(
   return {
     kind: "check",
     text: SQL,
-    values: [namespace, check.subject.type, check.subject.id, check.resource.type, check.resource.id, path],
+    values: [
+      namespace,
+      check.subject.type,
+      check.subject.id,
+      check.resource.type,
+      check.resource.id,
+      path,
+      ...declaredUsersetEdges(model),
+    ],
   };
 }
 
 const terminal = "cardinality($6::text[])";
 
 // UNION deduplicates each traversal state, including terminal userset cycles.
+// Terminal userset hops follow only declared userset edges ($7..$10).
 // Saturation produces NULL. Only a complete walk can produce a denial.
 const SQL = `WITH RECURSIVE levels(ordinal, resource_kind, resource_id, relation) AS (
   SELECT 1, $4::text, $5::text, ($6::text[])[1]
@@ -43,6 +53,7 @@ const SQL = `WITH RECURSIVE levels(ordinal, resource_kind, resource_id, relation
   WHERE tuple.subject_is_wildcard = false
     AND ${notExpired("tuple")}
     AND (levels.ordinal < ${terminal}) = (tuple.subject_relation = '')
+    AND (tuple.subject_relation = '' OR ${admissibleUsersetPredicate("tuple", ["$7", "$8", "$9", "$10"])})
 ), bounded AS MATERIALIZED (
   SELECT * FROM levels LIMIT ${String(FALLBACK_THRESHOLD)}
 )

@@ -135,7 +135,7 @@ export function compilePostgresFilter(
   );
   const usesUsersets = modelHasUsersetTargets(model) && scope.usersetRelations.length > 0;
   const reachCte = usesUsersets
-    ? subjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder, scope)
+    ? subjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model, builder, scope)
     : directSubjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder, scope);
 
   const wrapSemiJoin = (column: string, innerSql: string, negated = false): string => {

@@ -111,14 +111,16 @@ describe("subject_reachable scope by (resource_kind, relation)", () => {
     expect(productScope.wildcardRelations).toEqual([{ entity: "product", relation: "public_viewer" }]);
   });
 
-  it("fails open for an undeclared referenced pair", () => {
+  // Contract 0.6.7: an undeclared relation admits no userset tuple, so it keeps
+  // its wildcard read but contributes no userset recursion.
+  it("keeps the wildcard read but never recurses for an undeclared referenced pair", () => {
     const scope = buildSubjectReachabilityScope(
       sharedNameModel,
       new Set([permissionIdentity("product", "undeclared")]),
       "user",
     );
     expect(scope.wildcardRelations).toEqual([{ entity: "product", relation: "undeclared" }]);
-    expect(scope.usersetRelations).toEqual([{ entity: "team", relation: "member" }]);
+    expect(scope.usersetRelations).toEqual([]);
   });
 
   it("seeks wildcard tuples by resource kind and skips recursion when no userset is reachable", () => {

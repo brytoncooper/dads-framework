@@ -173,14 +173,7 @@ function compileSharedPointPlan(
   const scope = buildSubjectReachabilityScope(model, compiler.referencedRelations, binding.subjectEntity);
   const usesUsersets = modelHasUsersetTargets(model) && scope.usersetRelations.length > 0;
   const reachable = usesUsersets
-    ? subjectReachability(
-        binding.namespace(),
-        binding.subjectKind,
-        binding.subjectId,
-        model.columnRelations,
-        builder,
-        scope,
-      )
+    ? subjectReachability(binding.namespace(), binding.subjectKind, binding.subjectId, model, builder, scope)
     : directSubjectReachability(
         binding.namespace(),
         binding.subjectKind,

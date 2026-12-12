@@ -11,6 +11,7 @@ import {
   ENTERPRISE_PERMISSIONS,
   ENTERPRISE_SUBJECT_KINDS,
 } from "../test-support/enterprise-schema.js";
+import { insertOffSchemaUsersets } from "../test-support/enterprise-off-schema.js";
 import { buildEnterpriseWorld, type EnterpriseWorld } from "../test-support/enterprise-world.js";
 import { askLeanOracle, LEAN_ORACLE_BIN, type OracleLookup } from "../test-support/lean-oracle.js";
 import { compileAccessPolicy } from "./compile-access-policy.js";
@@ -97,6 +98,8 @@ async function runSeed(pool: Pool, seed: number, ledger: DifferentialLedger): Pr
   await pool.query("TRUNCATE dad_authorization_relationship, fuzz_orders, fuzz_executions");
   const auth = new PostgresAuthorization({ model: accessModel, namespace, executor: preparePostgresChecks(pool) });
   await auth.writeRelationships(world.writes);
+  // Odd seeds also carry raw off-schema usersets, which must never grant.
+  if (seed % 2 === 1) await insertOffSchemaUsersets(pool, namespace);
   for (const row of world.orderRows) {
     await pool.query("INSERT INTO fuzz_orders VALUES ($1, $2, $3)", [row.id, row.ownerId, row.facilityId]);
   }

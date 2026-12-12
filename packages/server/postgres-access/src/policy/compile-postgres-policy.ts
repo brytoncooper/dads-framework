@@ -238,7 +238,7 @@ export function compilePostgresLookup(
   // Flattening the LATERAL probe can scan the namespace once per iteration.
   return Object.freeze({
     kind: "lookup",
-    text: `WITH RECURSIVE ${subjectReachability(namespaceSql(), subject.type, subject.id, model.columnRelations, builder, scope)} SELECT DISTINCT allowed_resource.resource_id FROM (${allowedResourceIds}) allowed_resource ORDER BY allowed_resource.resource_id`,
+    text: `WITH RECURSIVE ${subjectReachability(namespaceSql(), subject.type, subject.id, model, builder, scope)} SELECT DISTINCT allowed_resource.resource_id FROM (${allowedResourceIds}) allowed_resource ORDER BY allowed_resource.resource_id`,
     values: builder.values,
   });
 }

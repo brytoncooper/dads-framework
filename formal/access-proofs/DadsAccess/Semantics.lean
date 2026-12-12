@@ -37,20 +37,40 @@ def directMember (store : List Tuple) (now : Timestamp) (a : Actor)
     (t.subject == .direct a.kind a.id || t.subject == .wildcard a.kind))
 
 /--
+Schema admissibility of one stored tuple. Direct and wildcard tuples are always
+admissible here; a userset tuple (`subject = kind:id#rel`) is admissible only
+when its relation `(resourceKind, relation)` declares exactly that
+`subjectSet kind rel` target. Off-schema usersets — on a relation with no
+userset targets, or naming an undeclared subject pair — never grant access.
+-/
+def tupleAdmissible (m : AccessModel) (t : Tuple) : Bool :=
+  match t.subject with
+  | .subjectSet _ _ _ =>
+      match m.findRel t.resourceKind t.relation with
+      | some rd => rd.targets.any t.subject.matchesTarget
+      | none => false
+  | _ => true
+
+/-- The tuples evaluation may read: every admissible tuple of `store`. -/
+def admissibleTuples (m : AccessModel) (store : List Tuple) : List Tuple :=
+  store.filter (tupleAdmissible m)
+
+/--
 Inductive least-fixed-point userset membership (`WITH RECURSIVE requested` /
 `subject_reachable`), exact even in the presence of cyclic `group#member` graphs.
 -/
-inductive UsersetMember (store : List Tuple) (now : Timestamp) (a : Actor) :
+inductive UsersetMember (m : AccessModel) (store : List Tuple) (now : Timestamp) (a : Actor) :
     EntityName → ObjId → RelName → Prop where
   | direct {e id r} :
       directMember store now a e id r = true →
-      UsersetMember store now a e id r
+      UsersetMember m store now a e id r
   | step {e id r sk sid sr} :
       (∃ t ∈ activeTuples store now,
+        tupleAdmissible m t = true ∧
         t.resourceKind = e ∧ t.resourceId = id ∧ t.relation = r ∧
         t.subject = .subjectSet sk sid sr) →
-      UsersetMember store now a sk sid sr →
-      UsersetMember store now a e id r
+      UsersetMember m store now a sk sid sr →
+      UsersetMember m store now a e id r
 
 /--
 Computable bounded fixed-point for `subject_reachable`: expands all usersets
@@ -132,14 +152,17 @@ def evalExprWith (store : List Tuple) (now : Timestamp) (a : Actor)
         targets.any (fun tgt => tgt.entity == sk && permVal tgt.entity sid tgt.perm))
 termination_by expr => sizeOf expr
 
-/-- One Kleene / Knaster-Tarski fixed-point iteration step across all permissions. -/
+/--
+One Kleene / Knaster-Tarski fixed-point iteration step across all permissions.
+Expressions read only the schema-admissible tuples (`admissibleTuples`).
+-/
 def stepPermVal (m : AccessModel) (store : List Tuple) (now : Timestamp) (a : Actor)
     (prev : EntityName → ObjId → PermName → Bool) :
     EntityName → ObjId → PermName → Bool :=
   fun e id p =>
     match m.findPerm e p with
     | none => false
-    | some defn => evalExprWith store now a prev e id defn.expr
+    | some defn => evalExprWith (admissibleTuples m store) now a prev e id defn.expr
 
 /-- `k`-step fixed-point iteration starting from `⊥` (`fun _ _ _ => false`). -/
 def iterPermVal (m : AccessModel) (store : List Tuple) (now : Timestamp) (a : Actor) :

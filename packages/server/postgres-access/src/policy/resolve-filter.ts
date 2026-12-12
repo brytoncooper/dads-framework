@@ -7,6 +7,7 @@ import type {
 import { compileReverseExpressionQuery, compileReversePermission } from "./compile-reverse-policy.js";
 import { SHARED_POLICY_BYTE_THRESHOLD } from "./compile-shared-point-check.js";
 import type { PostgresAccessFilter, ValidatedPostgresFilterInput } from "./compile-filter.js";
+import { buildSubjectReachabilityScope, collectReferencedRelationsForPermission } from "./expression-sharing.js";
 import {
   directSubjectReachability,
   type LazySqlParam,
@@ -89,10 +90,15 @@ export function buildPostgresResolveFilterPlan(
   );
   if (branches === undefined) return undefined;
 
-  const usesUsersets = modelHasUsersetTargets(model);
+  const scope = buildSubjectReachabilityScope(
+    model,
+    collectReferencedRelationsForPermission(model, request.resourceType, request.permission),
+    request.subject.type,
+  );
+  const usesUsersets = modelHasUsersetTargets(model) && scope.usersetRelations.length > 0;
   const reachCte = usesUsersets
-    ? subjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder)
-    : directSubjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder);
+    ? subjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model, builder, scope)
+    : directSubjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder, scope);
   const withKeyword = usesUsersets || builder.hasRecursive ? "WITH RECURSIVE" : "WITH";
   const tagged = branches.map(
     (branch, index) =>

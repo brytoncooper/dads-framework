@@ -4,7 +4,7 @@ import type {
   CompiledAuthorizationRelation,
   CompiledPermissionExpression,
 } from "./policy-model.js";
-import { compileSharedLookup, compileSharedPointCheck } from "./compile-shared-point-check.js";
+import { compileSharedLookup } from "./compile-shared-point-check.js";
 import { compilePostgresLookup } from "./compile-postgres-policy.js";
 import {
   buildSubjectReachabilityScope,
@@ -140,9 +140,10 @@ describe("subject_reachable scope by (resource_kind, relation)", () => {
   });
 
   it("filters userset recursion by (resource_kind, relation)", () => {
-    const check = compileSharedPointCheck(sharedNameModel, "tenant-a", {
+    // The actor-first subject_reachable plan serves lookups; point checks are resource-first.
+    const check = compileSharedLookup(sharedNameModel, "tenant-a", {
       subject,
-      resource: { type: "order", id: "order-1" },
+      resourceType: "order",
       permission: "view",
     });
     expect(boundValues(check.text, check.values, /child_relation\.resource_kind = \$(\d+)/g)).toEqual(["team"]);
@@ -150,9 +151,10 @@ describe("subject_reachable scope by (resource_kind, relation)", () => {
 });
 
 describe("shared policy hops and relation CTEs carry resource_kind", () => {
-  const check = compileSharedPointCheck(sharedNameModel, "tenant-a", {
+  // The actor-first shared plan serves lookups; point checks are resource-first.
+  const check = compileSharedLookup(sharedNameModel, "tenant-a", {
     subject,
-    resource: { type: "order", id: "order-1" },
+    resourceType: "order",
     permission: "view",
   });
 

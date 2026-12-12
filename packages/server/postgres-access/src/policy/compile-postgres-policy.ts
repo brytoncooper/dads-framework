@@ -4,7 +4,7 @@ import type {
   NormalizedResourceLookup,
 } from "./policy-model.js";
 import type { PostgresQuery } from "../postgres-types.js";
-import { compileLinearBatchBranch } from "./compile-linear-batch.js";
+import { compileSharedBatch } from "./compile-linear-batch.js";
 import {
   compileSharedLookup,
   compileSharedPointCheck,
@@ -143,13 +143,22 @@ export function compileCheckManyForIdentities(
   const namespaceSql = builder.lazyValue(namespace);
   const cycles = analyzePermissionCycles(model);
   const inputRows = `SELECT * FROM unnest(${builder.value(input.ordinals)}::integer[], ${builder.value(input.subjectKinds)}::text[], ${builder.value(input.subjectIds)}::text[], ${builder.value(input.resourceKinds)}::text[], ${builder.value(input.resourceIds)}::text[], ${builder.value(input.permissions)}::text[])`;
-  const shared: string[] = [];
-  const joins: string[] = [];
-  const branches = identities.map(({ identity, subjectTypes }) =>
-    compileBatchBranch(model, cycles, builder, namespace, namespaceSql, identity, shared, joins, subjectTypes),
+  const sharedIdentities = identities
+    .map(({ identity, subjectTypes }) => {
+      const [resourceType, permission] = splitIdentity(identity);
+      return { resourceType, permission, subjectTypes };
+    })
+    .filter(({ resourceType, permission }) =>
+      shouldUseSharedBatchBranch(model, cycles, namespace, resourceType, permission),
+    );
+  const shared = compileSharedBatch(model, cycles, builder, namespaceSql, sharedIdentities);
+  const branches = identities.map(
+    ({ identity }) =>
+      shared.decisions.get(JSON.stringify(splitIdentity(identity))) ??
+      compileInlineBatchBranch(model, cycles, builder, namespaceSql, identity),
   );
-  const joinSql = joins.length === 0 ? "" : ` ${joins.join(" ")}`;
-  const text = `WITH input(ordinal, subject_kind, subject_id, resource_kind, resource_id, permission) AS (${inputRows})${shared.map((query) => `, ${query}`).join("")} SELECT i.ordinal AS ordinal, CASE ${branches.join(" ")} ELSE false END AS allowed FROM input i${joinSql} ORDER BY i.ordinal`;
+  const joinSql = shared.join === "" ? "" : ` ${shared.join}`;
+  const text = `WITH${builder.hasRecursive ? " RECURSIVE" : ""} input(ordinal, subject_kind, subject_id, resource_kind, resource_id, permission) AS (${inputRows})${shared.ctes.map((query) => `, ${query}`).join("")} SELECT i.ordinal AS ordinal, CASE ${branches.join(" ")} ELSE false END AS allowed FROM input i${joinSql} ORDER BY i.ordinal`;
   return Object.freeze({
     kind: "check-many",
     text,
@@ -158,30 +167,14 @@ export function compileCheckManyForIdentities(
   });
 }
 
-function compileBatchBranch(
+function compileInlineBatchBranch(
   model: AuthorizationModelDefinition,
   cycles: PermissionCyclePlan,
   builder: QueryBuilder,
-  namespace: string,
   namespaceSql: LazySqlParam,
   identity: string,
-  shared: string[],
-  joins: string[],
-  subjectTypes: readonly string[],
 ): string {
   const [resourceType, permission] = splitIdentity(identity);
-  if (shouldUseSharedBatchBranch(model, cycles, namespace, resourceType, permission)) {
-    const branch = compileLinearBatchBranch(model, builder, {
-      namespace: namespaceSql,
-      resourceType,
-      permission,
-      subjectTypes,
-      index: shared.length,
-    });
-    shared.push(branch.hits);
-    joins.push(branch.join);
-    return branch.decision;
-  }
   const context: ForwardContext = {
     model,
     cycles,
@@ -225,6 +218,7 @@ export function compilePostgresLookup(
     request.resourceType,
     request.permission,
     new Set(),
+    { subject },
   );
   if (Buffer.byteLength(allowedResourceIds) > SHARED_POLICY_BYTE_THRESHOLD) {
     return compileSharedLookup(model, namespace, request);

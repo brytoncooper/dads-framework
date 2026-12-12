@@ -217,8 +217,12 @@ describe("compilePostgresLookup", () => {
     expect(plan.text).toContain("CROSS JOIN LATERAL");
     expect(plan.text).toContain("through_tuple_0.subject_id = related_resource.resource_id");
     expect(plan.text).toContain("OFFSET 0");
-    expect(plan.text).toContain("INTERSECT");
-    expect(plan.text).toContain("EXCEPT");
+    // `&` and `-` generate from one operand and decide the rest per row, so
+    // no operand's whole reverse set is materialized to intersect or subtract.
+    expect(plan.text).not.toContain("INTERSECT");
+    expect(plan.text).not.toContain("EXCEPT");
+    expect(plan.text).toContain(") kept WHERE ");
+    expect(plan.text).toMatch(/\w+\.resource_id = kept\.resource_id/);
   });
 
   it("recurses through usersets only when a reached relation accepts one", () => {

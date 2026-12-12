@@ -257,7 +257,9 @@ describe("polymorphic arrows and through-all", () => {
       resource: { type: "document", id: "doc-1" },
       permission: "view",
     });
-    expect(shared.text).toContain("WITH RECURSIVE subject_reachable");
+    // Resource-first: seeded with the one document, walking only to its parents.
+    expect(shared.text).toMatch(/^WITH RECURSIVE point_policy_need_/);
+    expect(shared.text).not.toContain("subject_reachable");
     expect(shared.values).toContain("workspace");
     expect(shared.values).toContain("folder");
   });
@@ -295,7 +297,8 @@ describe("polymorphic arrows and through-all", () => {
       resource: { type: "document", id: "doc-1" },
       permission: "strict_view",
     });
-    expect(shared.text).toContain("WHERE NOT EXISTS");
+    expect(shared.text).toContain("EXISTS (SELECT 1 FROM dad_authorization_relationship");
+    expect(shared.text).toContain("AND NOT EXISTS (SELECT 1 FROM dad_authorization_relationship");
 
     const subjects = compilePostgresSubjectLookup(compiled.model, "ns", {
       resource: { type: "document", id: "doc-1" },
@@ -351,8 +354,8 @@ describe("recursive arrows (nested folders & mutual recursion)", () => {
       resource: { type: "folder", id: "f-leaf" },
       permission: "view",
     });
-    expect(shared.text).toContain("rec_policy_");
-    expect(shared.text).not.toMatch(/rec_policy_\d+\([^)]+\) AS MATERIALIZED/);
+    expect(shared.text).toContain("point_policy_ok_scc_");
+    expect(shared.text).not.toMatch(/point_policy_(?:need|ok)_scc_\d+\([^)]+\) AS MATERIALIZED/);
 
     const subjects = compilePostgresSubjectLookup(compiled.model, "ns", {
       resource: { type: "folder", id: "f-leaf" },

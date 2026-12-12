@@ -8,6 +8,8 @@ import type {
 import { analyzePermissionCycles } from "./permission-cycles.js";
 import { buildSubjectReachabilityScope, computeRelationSubjectReachability } from "./expression-sharing.js";
 import { SharedPolicyCompiler } from "./shared-policy-compiler.js";
+import { DemandPlan } from "./demand-plan.js";
+import { permissionPossibility } from "./permission-possibility.js";
 import {
   directSubjectReachability,
   type LazySqlParam,
@@ -34,35 +36,36 @@ type CompiledSharedPlan = {
   readonly literal: (value: string) => string;
 };
 
-/** Compact Boolean point evaluation for a policy whose forward expansion is large. */
+/**
+ * Resource-first point evaluation for a policy whose forward expansion is
+ * large: the plan is seeded with the one requested resource and walks only to
+ * the parents it references, never evaluating the permission database-wide.
+ */
 export function compileSharedPointCheck(
   model: AuthorizationModelDefinition,
   namespace: string,
   check: NormalizedPermissionCheck,
 ): CompiledAuthorizationQuery & { readonly canPrepare: false } {
   const builder = new QueryBuilder();
-  const namespaceSql = builder.lazyValue(namespace);
-  const compiled = compileSharedPointPlan(model, builder, {
-    namespace: namespaceSql,
-    subjectKind: builder.value(check.subject.type),
-    subjectId: builder.value(check.subject.id),
-    subjectEntity: check.subject.type,
-    resourceEntity: check.resource.type,
-    permission: check.permission,
+  const plan = new DemandPlan({
+    model,
+    cycles: analyzePermissionCycles(model),
+    builder,
+    namespace: builder.lazyValue(namespace),
+    literal: (value) => builder.literal(value),
+    possible: permissionPossibility(model, [check.subject.type]),
   });
-  if (compiled === null) {
+  const seed = `SELECT ${builder.value(check.subject.type)}::text AS subject_kind, ${builder.value(check.subject.id)}::text AS subject_id, ${builder.value(check.resource.id)}::text AS resource_id`;
+  const proven = plan.root(check.resource.type, check.permission, seed);
+  if (proven === null) {
     return { kind: "check", canPrepare: false, text: "SELECT false AS allowed", values: [] };
   }
-  const resourceKind = compiled.literal(check.resource.type);
-  const resourceId = builder.value(check.resource.id);
+  const ctes = plan.ctes();
   return {
     kind: "check",
     canPrepare: false,
-    text: `${compiled.withClause}
-      SELECT EXISTS (
-        SELECT 1 FROM ${compiled.allowed}
-        WHERE resource_kind = ${resourceKind} AND resource_id = ${resourceId}
-      ) AS allowed`,
+    text: `${builder.hasRecursive ? "WITH RECURSIVE" : "WITH"} ${ctes.join(",\n")}
+      SELECT EXISTS (SELECT 1 FROM ${proven}) AS allowed`,
     values: builder.values,
   };
 }
@@ -126,31 +129,6 @@ export function compileSharedFilter(
       WHERE resource_kind = ${resourceKind}))`,
     values: builder.values,
   });
-}
-
-/**
- * Rows retain the actual persisted kind, including on nested arrow edges.
- * `subjectEntity` prunes branches the subject type cannot reach; pass it only
- * when every bound subject has that type, else `undefined` for no pruning.
- */
-export function compileSharedPointRows(
-  model: AuthorizationModelDefinition,
-  builder: QueryBuilder,
-  binding: SharedPointBinding,
-): string {
-  const empty = "SELECT ''::text AS resource_kind, ''::text AS resource_id WHERE false";
-  // A plan pruned to nothing still binds its literals before it is discarded,
-  // leaving parameters PostgreSQL cannot type. Probe on a scratch builder first.
-  if (binding.subjectEntity !== undefined && isPrunedToNothing(model, binding)) return empty;
-  const compiled = compileSharedPointPlan(model, builder, binding);
-  if (compiled === null) return empty;
-  return `${compiled.withClause}
-    SELECT resource_kind, resource_id FROM ${compiled.allowed}`;
-}
-
-function isPrunedToNothing(model: AuthorizationModelDefinition, binding: SharedPointBinding): boolean {
-  const scratch = new QueryBuilder();
-  return compileSharedPointPlan(model, scratch, { ...binding, namespace: scratch.lazyValue("") }) === null;
 }
 
 function compileSharedPointPlan(

@@ -36,7 +36,8 @@ it("references every bound parameter across pruned checks, batches, and lookups"
         }));
         const label = `seed ${String(seed)} ${definition.entity}#${definition.wireName} [${kinds.join(",")}]`;
         const batch = compilePostgresCheckMany(model, "ns", requests);
-        if (batch.text.includes("WHERE false")) prunedBatches += 1;
+        // A shared root pruned to nothing decides its rows as a constant, binding nothing.
+        if (/WHEN i\.resource_kind = \$\d+ AND i\.permission = \$\d+ THEN false/.test(batch.text)) prunedBatches += 1;
         const batchMissing = unreferencedParameters(batch.text, batch.values?.length ?? 0);
         if (batchMissing.length > 0) problems.push(`checkMany ${label}: $${batchMissing.join(", $")}`);
         for (const request of requests) {

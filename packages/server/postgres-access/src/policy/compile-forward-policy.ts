@@ -90,7 +90,8 @@ export function compileForwardPermission(
   }
 }
 
-function compileForwardExpression(
+/** One expression decided for one resource row and the context subject. */
+export function compileForwardExpression(
   context: ForwardContext,
   resource: SqlReference,
   expression: CompiledPermissionExpression,

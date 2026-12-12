@@ -11,7 +11,7 @@ import {
 } from "../test-support/sql-plan-shape.js";
 import { compileAccessPolicy } from "./compile-access-policy.js";
 import { compilePostgresCheck, compilePostgresCheckMany } from "./policy/compile-postgres-policy.js";
-import { compileSharedPointCheck } from "./policy/compile-shared-point-check.js";
+import { compileSharedLookup, compileSharedPointCheck } from "./policy/compile-shared-point-check.js";
 import { modelHasUsersetTargets } from "./policy/policy-sql.js";
 
 /**
@@ -26,10 +26,12 @@ const E = ENTERPRISE;
 const { model } = compileAccessPolicy(buildEnterpriseSchema(1));
 const user = { type: E.user, id: "a0" };
 
+// Defects 1 and 5 concern the actor-first SharedPolicyCompiler, which now
+// serves large lookups only; large point checks are resource-first (defect 3b).
 describe("defect 1: SharedPolicyCompiler hops and relation CTEs filter resource_kind", () => {
-  const compiled = compileSharedPointCheck(model, "plan", {
+  const compiled = compileSharedLookup(model, "plan", {
     subject: user,
-    resource: { type: E.execution, id: "n0" },
+    resourceType: E.execution,
     permission: "discover",
   });
   const sql = inlineParams(compiled.text, compiled.values ?? []);
@@ -53,9 +55,9 @@ describe("defect 1: SharedPolicyCompiler hops and relation CTEs filter resource_
 });
 
 describe("defect 5: subject_reachable scopes usersets and wildcards by resource_kind", () => {
-  const compiled = compileSharedPointCheck(model, "plan", {
+  const compiled = compileSharedLookup(model, "plan", {
     subject: user,
-    resource: { type: E.execution, id: "n0" },
+    resourceType: E.execution,
     permission: "discover",
   });
   const reachable = namedCtes(inlineParams(compiled.text, compiled.values ?? []), "subject_reachable")[0]?.body ?? "";
@@ -73,6 +75,37 @@ describe("defect 5: subject_reachable scopes usersets and wildcards by resource_
 
   it("defect 5: the wildcard branch constrains direct_tuple.resource_kind", () => {
     expect(constrains(wildcardBranch, "direct_tuple.resource_kind")).toBe(true);
+  });
+});
+
+describe("defect 3b: large point checks are seeded with the requested resource", () => {
+  const compiled = compileSharedPointCheck(model, "plan", {
+    subject: user,
+    resource: { type: E.execution, id: "n0" },
+    permission: "discover",
+  });
+  const sql = inlineParams(compiled.text, compiled.values ?? []);
+  const needs = namedCtes(sql, "point_policy_need_");
+  const hops = needs
+    .flatMap((cte) => cte.body.split(/ UNION (?:ALL )?/))
+    .filter((select) => /dad_authorization_relationship through_tuple_\d+/.test(select));
+
+  it("precondition: the plan walks several arrow hops", () => {
+    expect(needs.length).toBeGreaterThan(3);
+    expect(hops.length).toBeGreaterThan(3);
+  });
+
+  it("defect 3b: never reads the actor-first subject closure", () => {
+    expect(sql).not.toContain("subject_reachable");
+  });
+
+  it("defect 3b: the root is seeded with the one requested resource", () => {
+    expect(needs[0]?.body).toContain("'n0'::text AS resource_id");
+  });
+
+  it("defect 3b: every hop is keyed by a candidate's resource id and kind", () => {
+    expect(hops.filter((hop) => !/resource_id = (?:source|current_row)\.resource_id/.test(hop))).toEqual([]);
+    expect(hops.filter((hop) => !/through_tuple_\d+\.resource_kind/.test(hop))).toEqual([]);
   });
 });
 

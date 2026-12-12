@@ -46,12 +46,14 @@ describe("checkMany shared branches", () => {
     expect(devices.values).not.toContain("admin");
   });
 
-  it("routes each subject type of a mixed batch to its own pruned plan", () => {
+  it("shares one plan across the subject types of a mixed batch, deciding each row by its own subject kind", () => {
     const mixed = compilePostgresCheckMany(model, "tenant-a", [item("user", "u1"), item("device", "d1")]);
 
-    expect(mixed.text).toContain("UNION ALL");
+    expect(mixed.text).toContain("linear_hits_0");
     expect(mixed.values).toContain("reader");
     expect(mixed.values).toContain("admin");
-    expect(mixed.text.match(/AND i\.subject_kind = \$\d+/g)).toHaveLength(2);
+    // One seed for the identity, not one plan per subject type.
+    expect(mixed.text.match(/FROM input WHERE/g)).toHaveLength(1);
+    expect(mixed.text).toContain("tuple.subject_kind = candidate.subject_kind");
   });
 });

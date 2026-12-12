@@ -5,6 +5,8 @@ import type {
 } from "./policy-model.js";
 import { analyzePermissionCycles, type PermissionCyclePlan } from "./permission-cycles.js";
 import { compileRecursiveReverseLookup } from "./compile-recursive-policy.js";
+import { compileForwardExpression, type SqlReference } from "./compile-forward-policy.js";
+import { generatorFirst } from "./wildcard-generation.js";
 import { findColumnRelation } from "./column-relations.js";
 import {
   type LazySqlParam,
@@ -22,6 +24,7 @@ type ReverseContext = {
   readonly namespace: LazySqlParam;
   readonly active: Set<string>;
   readonly deduplicate: boolean;
+  readonly subject: SqlReference | undefined;
 };
 
 export type ReverseCompileOptions = {
@@ -31,6 +34,12 @@ export type ReverseCompileOptions = {
    * semi-join. Defaults to `true`.
    */
   readonly deduplicate?: boolean;
+  /**
+   * The bound subject. When given, `&` generates rows from one operand and
+   * `-` from its include only; the other operands are decided per row, so a
+   * wildcard operand never enumerates the namespace.
+   */
+  readonly subject?: SqlReference;
 };
 
 /** Compiles the set of resource IDs matching one permission expression. */
@@ -50,6 +59,7 @@ export function compileReverseExpressionQuery(
     namespace,
     active,
     deduplicate: options?.deduplicate ?? true,
+    subject: options?.subject,
   };
   return compileReverseExpression(context, entity, expression);
 }
@@ -71,6 +81,7 @@ export function compileReversePermission(
     namespace,
     active,
     deduplicate: options?.deduplicate ?? true,
+    subject: options?.subject,
   };
   return compileReversePermissionNode(context, entity, permissionName);
 }
@@ -121,15 +132,61 @@ function compileReverseExpression(
     const targets = resolveArrowTargets(context.model, entity, expression);
     return compileReverseThroughAll(context, entity, expression.relation, targets);
   }
-  if (expression.kind === "exclude") {
-    const include = compileReverseExpression(context, entity, expression.include);
-    const exclude = compileReverseExpression(context, entity, expression.exclude);
-    return `(${include}) EXCEPT (${exclude})`;
+  if (expression.kind === "exclude") return compileReverseExclude(context, entity, expression);
+  return compileReverseOperands(context, entity, expression);
+}
+
+function compileReverseExclude(
+  context: ReverseContext,
+  entity: string,
+  expression: Extract<CompiledPermissionExpression, { kind: "exclude" }>,
+): string {
+  const include = compileReverseExpression(context, entity, expression.include);
+  if (context.subject !== undefined) {
+    return keptWhere(include, `NOT (${decidedPerRow(context, entity, expression.exclude)})`);
+  }
+  const exclude = compileReverseExpression(context, entity, expression.exclude);
+  return `(${include}) EXCEPT (${exclude})`;
+}
+
+function compileReverseOperands(
+  context: ReverseContext,
+  entity: string,
+  expression: Extract<CompiledPermissionExpression, { kind: "any-of" | "all-of" }>,
+): string {
+  if (expression.kind === "all-of" && context.subject !== undefined) {
+    const [generator, ...rest] = generatorFirst(context.model, entity, expression.expressions);
+    if (generator !== undefined && rest.length > 0) {
+      const generated = compileReverseExpression(context, entity, generator);
+      return keptWhere(generated, rest.map((operand) => `(${decidedPerRow(context, entity, operand)})`).join(" AND "));
+    }
   }
   const operator = expression.kind === "any-of" ? (context.deduplicate ? "UNION" : "UNION ALL") : "INTERSECT";
   return expression.expressions
     .map((child) => `(${compileReverseExpression(context, entity, child)})`)
     .join(` ${operator} `);
+}
+
+/** Generated rows that also satisfy a per-row predicate over `kept.resource_id`. */
+function keptWhere(generated: string, predicate: string): string {
+  return `SELECT kept.resource_id FROM (${generated}) kept WHERE ${predicate}`;
+}
+
+/** Decides `expression` for the generated row `kept` and the bound subject. */
+function decidedPerRow(context: ReverseContext, entity: string, expression: CompiledPermissionExpression): string {
+  if (context.subject === undefined) throw new Error("Per-row reverse filtering needs a bound subject");
+  return compileForwardExpression(
+    {
+      model: context.model,
+      cycles: context.cycles,
+      builder: context.builder,
+      namespace: context.namespace,
+      subject: context.subject,
+      active: new Set(),
+    },
+    { type: context.builder.value(entity), id: "kept.resource_id", entity },
+    expression,
+  );
 }
 
 function compileReverseThrough(

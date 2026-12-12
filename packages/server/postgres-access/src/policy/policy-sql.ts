@@ -42,6 +42,7 @@ export class QueryBuilder {
   #cteAliasCount = 0;
   #hasRecursive = false;
   #usersetEdges: UsersetEdgePlaceholders | undefined;
+  readonly #literals = new Map<string, string>();
 
   constructor(paramOffset = 1) {
     this.#paramOffset = paramOffset;
@@ -51,6 +52,15 @@ export class QueryBuilder {
     const index = this.#paramOffset + this.values.length;
     this.values.push(value);
     return `$${String(index)}`;
+  }
+
+  /** One placeholder per distinct string literal in the statement. */
+  literal(value: string): string {
+    const existing = this.#literals.get(value);
+    if (existing !== undefined) return existing;
+    const placeholder = this.value(value);
+    this.#literals.set(value, placeholder);
+    return placeholder;
   }
 
   lazyValue(value: PostgresValue): LazySqlParam {
@@ -238,7 +248,8 @@ export function directRelationMembershipCheck(
       AND tuple.subject_kind = ${subjectKind}
       AND tuple.subject_relation = ''
       AND ${subjectCondition}
-      AND ${notExpired("tuple")})`;
+      AND ${notExpired("tuple")}
+    OFFSET 0)`;
 }
 
 function columnRelationDirectBranches(

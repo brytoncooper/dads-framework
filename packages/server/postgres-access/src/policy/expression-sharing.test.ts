@@ -224,8 +224,11 @@ describe("shared CTE deduplication and subject pruning", () => {
       validatePostgresFilterQuery({ subject, resourceType: "leaf", idColumn: "leaves.id", paramOffset: 5 }),
     );
 
-    expect(check.text).toContain("point_policy_0");
-    expect(check.text).toContain("relation IN (");
+    expect(check.text).toContain("point_policy_ok_0");
+    // Every permission node is decided once however many diamond paths reach it.
+    const decided = [...check.text.matchAll(/(point_policy_ok_\d+)\(/g)].map((match) => match[1]);
+    expect(new Set(decided).size).toBe(decided.length);
+    expect(decided.length).toBeLessThanOrEqual(model.permissions.length);
     expect(check.values).not.toContain("device_only");
 
     expect(lookup.text).toContain("point_policy_0");
@@ -258,7 +261,7 @@ describe("shared CTE deduplication and subject pruning", () => {
       resource: { type: "leaf", id: "leaf-1" },
       permission: "device_view",
     });
-    expect(allowed.text).toContain("point_policy_0");
+    expect(allowed.text).toContain("point_policy_ok_0");
     expect(allowed.values).toContain("device_only");
   });
 });

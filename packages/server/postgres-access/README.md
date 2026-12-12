@@ -245,11 +245,29 @@ multi-step Postgres scenarios under a single `await`.
 
 For a direct node-postgres pool, opt in by passing
 `executor: preparePostgresChecks(pool)`. Share the wrapper across authorization
-namespaces. The wrapper can admit up to 64 distinct SQL shapes of at most 4 KiB
-each and 32 KiB total per pool lifetime. Other shapes execute unnamed, as do
-bulk checks, lookups, and writes. PostgreSQL decides when each connection can
-reuse a generic plan. New connections and the first checks on each connection
-still pay planning costs.
+namespaces. On a pool, each check checks out one connection, so the wrapper
+knows which connection holds which named statement. Each connection keeps at
+most 128 named statements and 256 KiB of their SQL text. A statement over
+16 KiB always runs unnamed. When a connection is full, the least recently used
+statement is removed with `DEALLOCATE` before the new one is named. Bulk
+checks, lookups, writes, and checks the compiler marks unpreparable also run
+unnamed. PostgreSQL decides when each connection can reuse a generic plan. New
+connections and the first checks on each connection still pay planning costs.
+
+Pass `preparePostgresChecks(pool, { maxStatementBytes, maxStatementsPerConnection, maxBytesPerConnection })`
+to change the bounds. The first call for a pool fixes them. Size them against
+backend memory, not SQL text. On PostgreSQL 16 a prepared check's cached plans
+measured a median of about 70 times its SQL text (up to about 220 times). The
+default 256 KiB is therefore roughly 18 MB per connection, multiplied by the
+pool size.
+
+Names are never reused on a connection, so two SQL texts cannot share one
+name, even after eviction. node-postgres keeps its own record of every name it
+parsed, including removed ones. A pooled connection whose removed statements
+reach the byte bound is closed instead of being returned to the pool. A wrapped
+single client stops naming new statements at that point. A failed `DEALLOCATE`
+or named check also stops naming on that connection, and the failed pooled
+connection is destroyed, as `pool.query` does.
 
 Checks always read the facts visible to the executing transaction. The wrapper
 stores statement names and SQL shapes, and PostgreSQL stores plans per

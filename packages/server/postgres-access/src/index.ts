@@ -19,7 +19,7 @@ export type {
   PostgresRow,
   PostgresValue,
 } from "./postgres-types.js";
-export { preparePostgresChecks } from "./prepared-check-executor.js";
+export { preparePostgresChecks, type PreparedCheckLimits } from "./prepared-check-executor.js";
 export { relationshipExpirationMigration, relationshipSchemaMigration } from "./relationship-schema.js";
 export { AlreadyAppliedAccessChanges, TransactionalAccessChanges } from "./transactional-access-changes.js";
 export { lookupRevisionSchemaMigration } from "./lookup-revision-schema.js";

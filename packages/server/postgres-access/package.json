@@ -54,7 +54,10 @@
     "test": "vitest run",
     "typecheck": "tsc -b --pretty false",
     "test:integration": "VITEST_TIER=integration vitest run",
-    "benchmark": "VITEST_TIER=benchmark vitest run"
+    "test:docker-gates": "REQUIRE_LEAN_ORACLE=1 VITEST_TIER=integration vitest run",
+    "benchmark": "VITEST_TIER=benchmark vitest run",
+    "benchmark:enterprise": "ENTERPRISE_BENCHMARK_ENFORCE=1 VITEST_TIER=benchmark vitest run src/enterprise-schema.benchmark.test.ts",
+    "oracle:build": "cd ../../../formal/access-proofs && lake build dads-access-oracle"
   },
   "license": "MIT",
   "repository": {

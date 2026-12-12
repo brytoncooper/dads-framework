@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
 import type { PermissionQuery } from "@dads-framework/spicedb-access";
 import { startUnmigratedTestPostgres } from "@dads-framework/postgres/testing";
 import type { Pool } from "pg";
+import { leanOracleAvailable } from "../test-support/lean-oracle-availability.js";
 import { expect, it } from "vitest";
 
 import { DifferentialLedger } from "../test-support/differential-ledger.js";
@@ -59,7 +59,7 @@ type SeedRun = {
   readonly ledger: DifferentialLedger;
 };
 
-it.runIf(existsSync(LEAN_ORACLE_BIN))(
+it.runIf(leanOracleAvailable(LEAN_ORACLE_BIN))(
   "matches the Lean 4 oracle on production-shaped schemas across every check, batch, lookup, and filter path",
   async () => {
     const postgres = await startUnmigratedTestPostgres({ attributed: false });
@@ -74,9 +74,15 @@ it.runIf(existsSync(LEAN_ORACLE_BIN))(
       for (let seed = 1; seed <= SEEDS; seed += 1) {
         await runSeed(pool, seed, ledger);
       }
-    } finally {
-      await postgres.stop();
+    } catch (error) {
+      // A timed-out query can leave its backend busy past teardown's
+      // terminate wait; report that without hiding the failure that caused it.
+      await postgres.stop().catch((stopError: unknown) => {
+        process.stderr.write(`enterprise Lean differential teardown also failed: ${String(stopError)}\n`);
+      });
+      throw error;
     }
+    await postgres.stop();
     process.stdout.write(`${JSON.stringify({ enterpriseLeanDifferential: { seeds: SEEDS, ...ledger.summary() } })}\n`);
     expect(ledger.mismatches.slice(0, 20)).toEqual([]);
     for (const path of ["check", "checkMany", "lookupResources", "compileFilter"]) {

@@ -242,15 +242,61 @@ the exact same row IDs as `lookupResources` for every subject. Combine with
 `proveAccess` or `proveWorld` from `@dads-framework/access/testing` to run
 multi-step Postgres scenarios under a single `await`.
 
+### Docker gates (contributors)
+
+The container tier runs every `*.integration.test.ts` file against one shared
+PostgreSQL 16 container and one shared SpiceDB `serve-testing` container per
+run. Each file still gets a private database, and each SpiceDB caller gets a
+private datastore. Only one container of each starts, so container start-up
+does not compete with the queries under test, and a timeout means a query was
+slow. Docker must be running. Put a current Node first on `PATH`: Node 22.14
+breaks testcontainers' HTTP client, and Node 26 is known to work.
+
+```sh
+npm run oracle:build -w @dads-framework/postgres-access      # needs `lake` (elan) on PATH
+npm run test:docker-gates -w @dads-framework/postgres-access
+npm run benchmark:enterprise -w @dads-framework/postgres-access
+```
+
+`test:docker-gates` is the integration tier with `REQUIRE_LEAN_ORACLE=1`, so a
+missing Lean oracle fails the run instead of skipping the three Lean
+differential suites (the enterprise fuzzer among them). `test:integration` still
+skips them when the oracle is absent. `benchmark:enterprise` runs the
+enterprise benchmark on its own Docker Postgres with
+`ENTERPRISE_BENCHMARK_ENFORCE=1`, failing on any p95 over budget.
+`CONTAINER_PER_FILE=1 ALLOW_SLOW_TEST_MODE=1` restores one container per file.
+
 ### Optimize point checks
 
 For a direct node-postgres pool, opt in by passing
 `executor: preparePostgresChecks(pool)`. Share the wrapper across authorization
-namespaces. The wrapper can admit up to 64 distinct SQL shapes of at most 4 KiB
-each and 32 KiB total per pool lifetime. Other shapes execute unnamed, as do
-bulk checks, lookups, and writes. PostgreSQL decides when each connection can
-reuse a generic plan. New connections and the first checks on each connection
-still pay planning costs.
+namespaces. On a pool, each check checks out one connection, so the wrapper
+knows which connection holds which named statement. Each connection keeps at
+most 128 named statements and 256 KiB of their SQL text. A statement over
+16 KiB always runs unnamed. When a connection is full, the least recently used
+statement is removed with `DEALLOCATE` before the new one is named. Bulk
+checks, lookups, writes, and checks the compiler marks unpreparable also run
+unnamed. PostgreSQL decides when each connection can reuse a generic plan. New
+connections and the first checks on each connection still pay planning costs.
+
+Pass `preparePostgresChecks(pool, { maxStatementBytes, maxStatementsPerConnection, maxBytesPerConnection })`
+to change the bounds. The first call for a pool fixes them. Size them against
+backend memory, not SQL text. On PostgreSQL 16 a prepared check's cached plans
+measured a median of about 70 times its SQL text (up to about 220 times). The
+default 256 KiB is therefore roughly 18 MB per connection, multiplied by the
+pool size.
+
+Names are never reused on a connection, so two SQL texts cannot share one
+name, even after eviction. node-postgres keeps its own record of every name it
+parsed, including removed ones. Once a connection has removed four times its
+byte bound, it stops naming new statements. It keeps naming the ones it
+holds and runs the rest unnamed. A working set larger than the bound therefore
+settles on a fixed set instead of evicting on every check. A failed
+`DEALLOCATE` or named check stops naming on that connection. A pooled
+connection in that state is destroyed instead of returned, as `pool.query`
+does for failed queries. On a pool, socket errors during a check reject the
+check, as they do for `pool.query`. A direct `pg.Client` is treated as one
+connection.
 
 Checks always read the facts visible to the executing transaction. The wrapper
 stores statement names and SQL shapes, and PostgreSQL stores plans per

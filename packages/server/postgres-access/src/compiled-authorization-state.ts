@@ -1,11 +1,13 @@
 import { compileAccessPolicy, type CompiledAccessPolicy } from "./compile-access-policy.js";
 import type { PostgresAccessOptions } from "./postgres-options.js";
 import { PolicyQueryPlans } from "./policy/policy-query-plans.js";
+import { SubjectLookupPlans } from "./policy/subject-lookup-plans.js";
 
 /** The compiled policy and its query-template caches, shared by transaction-bound copies. */
 export type CompiledAuthorizationState = {
   readonly policy: CompiledAccessPolicy;
   readonly plans: PolicyQueryPlans;
+  readonly subjectLookups: SubjectLookupPlans;
 };
 
 const inherited = new WeakMap<PostgresAccessOptions, CompiledAuthorizationState>();
@@ -28,5 +30,9 @@ export function takeCompiledState(options: PostgresAccessOptions): CompiledAutho
     return state;
   }
   const policy = compileAccessPolicy(options.model, options.columnRelations);
-  return { policy, plans: new PolicyQueryPlans(policy.model) };
+  return {
+    policy,
+    plans: new PolicyQueryPlans(policy.model),
+    subjectLookups: new SubjectLookupPlans(policy.model),
+  };
 }

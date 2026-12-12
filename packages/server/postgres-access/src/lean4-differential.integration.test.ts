@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { actor, allOf, anyOf, compileAccess, every, resource, roleToken } from "@dads-framework/access";
 import type { PermissionQuery, RelationshipWrite } from "@dads-framework/spicedb-access";
 import { startUnmigratedTestPostgres } from "@dads-framework/postgres/testing";
+import { leanOracleAvailable } from "../test-support/lean-oracle-availability.js";
 import { expect, it } from "vitest";
 
 import { compileAccessPolicy } from "./compile-access-policy.js";
@@ -264,7 +264,7 @@ function generateWorld(seed: number, nowMs: number) {
   return { users, docs, docWorkspace, writes };
 }
 
-it.runIf(existsSync(ORACLE_BIN))(
+it.runIf(leanOracleAvailable(ORACLE_BIN))(
   "matches formally verified Lean 4 oracle across 15 randomized cyclic worlds on live PostgreSQL",
   async () => {
     const model = buildAdversarialSchema();

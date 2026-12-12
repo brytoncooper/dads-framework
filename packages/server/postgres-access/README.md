@@ -241,6 +241,30 @@ the exact same row IDs as `lookupResources` for every subject. Combine with
 `proveAccess` or `proveWorld` from `@dads-framework/access/testing` to run
 multi-step Postgres scenarios under a single `await`.
 
+### Docker gates (contributors)
+
+The container tier runs every `*.integration.test.ts` file against one shared
+PostgreSQL 16 container and one shared SpiceDB `serve-testing` container per
+run. Each file still gets a private database, and each SpiceDB caller gets a
+private datastore. Only one container of each starts, so container start-up
+does not compete with the queries under test, and a timeout means a query was
+slow. Docker must be running. Put a current Node first on `PATH`: Node 22.14
+breaks testcontainers' HTTP client, and Node 26 is known to work.
+
+```sh
+npm run oracle:build -w @dads-framework/postgres-access      # needs `lake` (elan) on PATH
+npm run test:docker-gates -w @dads-framework/postgres-access
+npm run benchmark:enterprise -w @dads-framework/postgres-access
+```
+
+`test:docker-gates` is the integration tier with `REQUIRE_LEAN_ORACLE=1`, so a
+missing Lean oracle fails the run instead of skipping the three Lean
+differential suites (the enterprise fuzzer among them). `test:integration` still
+skips them when the oracle is absent. `benchmark:enterprise` runs the
+enterprise benchmark on its own Docker Postgres with
+`ENTERPRISE_BENCHMARK_ENFORCE=1`, failing on any p95 over budget.
+`CONTAINER_PER_FILE=1 ALLOW_SLOW_TEST_MODE=1` restores one container per file.
+
 ### Optimize point checks
 
 For a direct node-postgres pool, opt in by passing

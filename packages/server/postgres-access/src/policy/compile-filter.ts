@@ -7,17 +7,8 @@ import type {
   NormalizedResourceLookup,
 } from "./policy-model.js";
 import { deriveAutoScopeColumns } from "./column-relations.js";
-import { compileReverseExpressionQuery, compileReversePermission } from "./compile-reverse-policy.js";
-import { compileSharedFilter, SHARED_POLICY_BYTE_THRESHOLD } from "./compile-shared-point-check.js";
-import { buildSubjectReachabilityScope, collectReferencedRelationsForPermission } from "./expression-sharing.js";
-import {
-  directSubjectReachability,
-  type LazySqlParam,
-  modelHasUsersetTargets,
-  QueryBuilder,
-  resolveArrowTargets,
-  subjectReachability,
-} from "./policy-sql.js";
+import { allowedIdMembership, filterSetContext, type FilterSetContext } from "./filter-allowed-set.js";
+import { QueryBuilder, resolveArrowTargets } from "./policy-sql.js";
 
 const SQL_ID_COLUMN_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)?$/;
 
@@ -113,10 +104,13 @@ function validatePgScopeColumns(
  * Compiles one permission into a self-contained SQL Boolean predicate for
  * embedding inside an application `WHERE (...)` clause.
  *
- * Uses pullable actor-first semi-joins backed by the covering
- * `dad_authorization_relationship_subject_lookup` index. When `scopeColumns`
- * is provided, parent-relation branches evaluate directly against the table's
- * foreign-key column so broad admin lists avoid expanding child tuples.
+ * Every branch is `column IN (<uncorrelated set>)`: PostgreSQL evaluates each
+ * set once per statement, walked actor-first from the subject's own tuples
+ * and memberships, and probes it per row, so planner cost never scales with
+ * rows × policy size. With `scopeColumns`, parent-relation branches test the
+ * table's foreign-key column against the parents the subject reaches, and a
+ * `.unless()` exclusion is an anti-join against the excluded ids the subject
+ * reaches.
  */
 export function compilePostgresFilter(
   model: AuthorizationModelDefinition,
@@ -125,145 +119,81 @@ export function compilePostgresFilter(
   options: ValidatedPostgresFilterInput,
 ): PostgresAccessFilter {
   const builder = new QueryBuilder(options.paramOffset);
-  const namespaceSql = builder.lazyValue(namespace);
-  const subjectTypeSql = builder.value(request.subject.type);
-  const subjectIdSql = builder.value(request.subject.id);
-  const scope = buildSubjectReachabilityScope(
-    model,
-    collectReferencedRelationsForPermission(model, request.resourceType, request.permission),
-    request.subject.type,
+  const ctx = filterSetContext(model, namespace, request, builder);
+  const definition = model.permissions.find(
+    (candidate) => candidate.entity === request.resourceType && candidate.wireName === request.permission,
   );
-  const usesUsersets = modelHasUsersetTargets(model) && scope.usersetRelations.length > 0;
-  const reachCte = usesUsersets
-    ? subjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder, scope)
-    : directSubjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder, scope);
-
-  const wrapSemiJoin = (column: string, innerSql: string, negated = false): string => {
-    const withKeyword = usesUsersets || builder.hasRecursive ? "WITH RECURSIVE" : "WITH";
-    const op = negated ? "NOT IN" : "IN";
-    return `((${column})::text ${op} (${withKeyword} ${reachCte} SELECT allowed_resource.resource_id FROM (${innerSql}) allowed_resource))`;
-  };
-
-  if (options.scopeColumns !== undefined) {
-    const definition = model.permissions.find(
-      (candidate) => candidate.entity === request.resourceType && candidate.wireName === request.permission,
-    );
-    if (definition !== undefined) {
-      const scopedSql = tryCompileScopedPostgresExpression(
-        {
-          model,
-          builder,
-          namespaceSql,
-          entity: request.resourceType,
-          idColumn: options.idColumn,
-          scopeColumns: options.scopeColumns,
-          wrapSemiJoin,
-        },
-        definition.expression,
-      );
-      if (scopedSql !== undefined) {
-        return Buffer.byteLength(scopedSql) > SHARED_POLICY_BYTE_THRESHOLD
-          ? compileSharedFilter(model, namespace, request, options)
-          : Object.freeze({ sql: scopedSql, values: builder.values });
-      }
-    }
-  }
-
-  const allowedResourceIds = compileReversePermission(
-    model,
-    builder,
-    namespaceSql,
-    request.resourceType,
-    request.permission,
-    new Set(),
-    { deduplicate: false },
-  );
-  if (Buffer.byteLength(allowedResourceIds) > SHARED_POLICY_BYTE_THRESHOLD) {
-    return compileSharedFilter(model, namespace, request, options);
-  }
-  return Object.freeze({
-    sql: wrapSemiJoin(options.idColumn, allowedResourceIds),
-    values: builder.values,
-  });
+  const scoped =
+    options.scopeColumns === undefined || definition === undefined
+      ? undefined
+      : scopedExpression(
+          { sets: ctx, entity: request.resourceType, idColumn: options.idColumn, scopeColumns: options.scopeColumns },
+          definition.expression,
+        );
+  const sql =
+    scoped !== undefined
+      ? scoped
+      : allowedIdMembership(ctx, options.idColumn, request.resourceType, { permission: request.permission });
+  return sql === null ? Object.freeze({ sql: "FALSE", values: [] }) : Object.freeze({ sql, values: builder.values });
 }
 
-type PostgresScopedContext = {
-  readonly model: AuthorizationModelDefinition;
-  readonly builder: QueryBuilder;
-  readonly namespaceSql: LazySqlParam;
+type ScopedContext = {
+  readonly sets: FilterSetContext;
   readonly entity: string;
   readonly idColumn: string;
   readonly scopeColumns: Readonly<Record<string, string>>;
-  readonly wrapSemiJoin: (column: string, innerSql: string, negated?: boolean) => string;
 };
 
-function tryCompileScopedPostgresExpression(
-  ctx: PostgresScopedContext,
-  expression: CompiledPermissionExpression,
-): string | undefined {
+/**
+ * The expression over `scopeColumns`, `null` when it cannot hold for any row,
+ * or `undefined` when it does not decompose onto them.
+ */
+function scopedExpression(ctx: ScopedContext, expression: CompiledPermissionExpression): string | null | undefined {
   if (expression.kind === "exclude") {
-    const includeSql = tryCompileScopedPostgresExpression(ctx, expression.include);
-    if (includeSql === undefined) return undefined;
-    const excludeIds = compileReverseExpressionQuery(
-      ctx.model,
-      ctx.builder,
-      ctx.namespaceSql,
-      ctx.entity,
-      expression.exclude,
-      new Set(),
-      { deduplicate: false },
-    );
-    return `(${includeSql} AND ${ctx.wrapSemiJoin(ctx.idColumn, excludeIds, true)})`;
+    const include = scopedExpression(ctx, expression.include);
+    if (include === undefined || include === null) return include;
+    const excluded = allowedIdMembership(ctx.sets, ctx.idColumn, ctx.entity, { expression: expression.exclude }, true);
+    return excluded === null ? include : `(${include} AND ${excluded})`;
   }
   if (expression.kind === "through") {
     const column = ctx.scopeColumns[expression.relation];
     if (column === undefined) return undefined;
-    const targets = resolveArrowTargets(ctx.model, ctx.entity, expression);
+    const targets = resolveArrowTargets(ctx.sets.model, ctx.entity, expression);
     const target = targets.length === 1 ? targets[0] : undefined;
     if (target === undefined) return undefined;
-    const allowedScopes = compileReversePermission(
-      ctx.model,
-      ctx.builder,
-      ctx.namespaceSql,
-      target.entity,
-      target.permission,
-      new Set(),
-      { deduplicate: false },
-    );
-    return ctx.wrapSemiJoin(column, allowedScopes);
+    return allowedIdMembership(ctx.sets, column, target.entity, { permission: target.permission });
   }
   if (expression.kind !== "any-of") return undefined;
-  return tryCompileScopedPostgresAnyOf(ctx, expression.expressions);
+  return scopedAnyOf(ctx, expression.expressions);
 }
 
-function tryCompileScopedPostgresAnyOf(
-  ctx: PostgresScopedContext,
+/** Operands the scope columns cannot express, as a semi-join on the ids the subject reaches. */
+function remainderMembership(ctx: ScopedContext, remainder: readonly CompiledPermissionExpression[]): string | null {
+  const [only] = remainder;
+  if (only === undefined) return null;
+  const rest: CompiledPermissionExpression = remainder.length === 1 ? only : { kind: "any-of", expressions: remainder };
+  return allowedIdMembership(ctx.sets, ctx.idColumn, ctx.entity, { expression: rest });
+}
+
+function scopedAnyOf(
+  ctx: ScopedContext,
   expressions: readonly CompiledPermissionExpression[],
-): string | undefined {
-  const scopedParts: string[] = [];
+): string | null | undefined {
+  const parts: string[] = [];
   const remainder: CompiledPermissionExpression[] = [];
+  let decomposed = false;
   for (const child of expressions) {
-    const part = tryCompileScopedPostgresExpression(ctx, child);
-    if (part !== undefined) {
-      scopedParts.push(part);
-    } else {
+    const part = scopedExpression(ctx, child);
+    if (part === undefined) {
       remainder.push(child);
+      continue;
     }
+    decomposed = true;
+    if (part !== null) parts.push(part);
   }
-  if (scopedParts.length === 0) return undefined;
-  if (remainder.length > 0) {
-    const restExpr: CompiledPermissionExpression =
-      remainder.length === 1 && remainder[0] !== undefined ? remainder[0] : { kind: "any-of", expressions: remainder };
-    const restIds = compileReverseExpressionQuery(
-      ctx.model,
-      ctx.builder,
-      ctx.namespaceSql,
-      ctx.entity,
-      restExpr,
-      new Set(),
-      { deduplicate: false },
-    );
-    scopedParts.push(ctx.wrapSemiJoin(ctx.idColumn, restIds));
-  }
-  return `(${scopedParts.join(" OR ")})`;
+  if (!decomposed) return undefined;
+  const restSql = remainderMembership(ctx, remainder);
+  if (restSql !== null) parts.push(restSql);
+  if (parts.length === 0) return null;
+  return parts.length === 1 && parts[0] !== undefined ? parts[0] : `(${parts.join(" OR ")})`;
 }

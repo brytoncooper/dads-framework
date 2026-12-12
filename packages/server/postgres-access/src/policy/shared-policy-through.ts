@@ -17,27 +17,33 @@ export function buildColumnThroughSql(columnRel: CompiledColumnRelation, child: 
     ) parent`;
 }
 
+/**
+ * One `entity#relation -> target` hop. Both ends are pinned to their declared
+ * kinds so the lateral probe seeks the full subject-lookup index prefix
+ * `(namespace, subject_kind, subject_id, resource_kind, relation)` and never
+ * fans out into other entity types that reuse the same relation name.
+ */
 export function buildTupleThroughSql(options: {
   readonly entity: string;
   readonly child: string;
   readonly relationName: string;
   readonly target: CompiledArrowTarget;
-  readonly polymorphic: boolean;
   readonly namespace: string;
   readonly literal: LiteralFn;
 }): string {
   const relation = options.literal(options.relationName);
-  const kindMatch = options.polymorphic
-    ? `reached.resource_kind = ${options.literal(options.target.entity)} AND tuple.subject_kind = reached.resource_kind`
-    : "tuple.subject_kind = reached.resource_kind";
+  const resourceKind = options.literal(options.entity);
+  const targetKind = options.literal(options.target.entity);
   return `SELECT DISTINCT parent.resource_kind, parent.resource_id
     FROM ${options.child} reached
     CROSS JOIN LATERAL (
       SELECT tuple.resource_kind, tuple.resource_id
       FROM ${TUPLES} tuple
       WHERE tuple.namespace = ${options.namespace}
-        AND ${kindMatch}
+        AND reached.resource_kind = ${targetKind}
+        AND tuple.subject_kind = reached.resource_kind
         AND tuple.subject_id = reached.resource_id
+        AND tuple.resource_kind = ${resourceKind}
         AND tuple.relation = ${relation}
         AND tuple.subject_is_wildcard = false
         AND tuple.subject_relation = ''

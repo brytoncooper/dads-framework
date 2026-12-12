@@ -189,14 +189,16 @@ describe("expression-sharing helpers", () => {
     const model = createDeepDiamondModel();
     const deviceRefs = collectReferencedRelationsForPermission(model, "leaf", "device_view");
     const deviceScope = buildSubjectReachabilityScope(model, deviceRefs, "device");
-    expect(deviceScope.usersetRelations).toEqual(["member"]);
-    expect(deviceScope.directRelations).toEqual(["device_only", "member"]);
+    // leaf#device_only accepts no userset, so nothing recurses for this permission.
+    expect(deviceScope.usersetRelations).toEqual([]);
+    expect(deviceScope.directRelations).toEqual(["device_only"]);
     expect(deviceScope.wildcardRelations).toEqual([]);
 
     const userRefs = collectReferencedRelationsForPermission(model, "org", "read_a");
     const userScope = buildSubjectReachabilityScope(model, userRefs, "user");
-    expect(userScope.wildcardRelations).toEqual(["viewer"]);
-    expect(userScope.usersetRelations).toEqual(["member"]);
+    expect(userScope.wildcardRelations).toEqual([{ entity: "org", relation: "viewer" }]);
+    expect(userScope.usersetRelations).toEqual([{ entity: "group", relation: "member" }]);
+    expect(userScope.directRelations).toEqual(["admin", "device_only", "member", "owner", "viewer"]);
   });
 });
 
@@ -222,8 +224,11 @@ describe("shared CTE deduplication and subject pruning", () => {
       validatePostgresFilterQuery({ subject, resourceType: "leaf", idColumn: "leaves.id", paramOffset: 5 }),
     );
 
-    expect(check.text).toContain("point_policy_0");
-    expect(check.text).toContain("relation IN (");
+    expect(check.text).toContain("point_policy_ok_0");
+    // Every permission node is decided once however many diamond paths reach it.
+    const decided = [...check.text.matchAll(/(point_policy_ok_\d+)\(/g)].map((match) => match[1]);
+    expect(new Set(decided).size).toBe(decided.length);
+    expect(decided.length).toBeLessThanOrEqual(model.permissions.length);
     expect(check.values).not.toContain("device_only");
 
     expect(lookup.text).toContain("point_policy_0");
@@ -256,7 +261,7 @@ describe("shared CTE deduplication and subject pruning", () => {
       resource: { type: "leaf", id: "leaf-1" },
       permission: "device_view",
     });
-    expect(allowed.text).toContain("point_policy_0");
+    expect(allowed.text).toContain("point_policy_ok_0");
     expect(allowed.values).toContain("device_only");
   });
 });

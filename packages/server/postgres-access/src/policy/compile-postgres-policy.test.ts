@@ -210,16 +210,53 @@ describe("compilePostgresLookup", () => {
 
     expect(plan.text).toContain("WITH RECURSIVE subject_reachable");
     expect(plan.text).toContain("FROM dad_authorization_relationship direct_tuple");
-    expect(plan.text).toContain("FROM subject_reachable child_relation");
-    expect(plan.text).toContain("tuple.subject_id = child_relation.resource_id");
-    expect(plan.text).toContain("UNION");
+    // No relation this permission reaches accepts a userset, so no recursive arm is emitted.
+    expect(plan.text).not.toContain("FROM subject_reachable child_relation");
     expect(plan.text).not.toContain("WITH candidate AS");
     expect(plan.text).not.toContain("SELECT DISTINCT resource_kind, resource_id");
     expect(plan.text).toContain("CROSS JOIN LATERAL");
     expect(plan.text).toContain("through_tuple_0.subject_id = related_resource.resource_id");
     expect(plan.text).toContain("OFFSET 0");
-    expect(plan.text).toContain("INTERSECT");
-    expect(plan.text).toContain("EXCEPT");
+    // `&` and `-` generate from one operand and decide the rest per row, so
+    // no operand's whole reverse set is materialized to intersect or subtract.
+    expect(plan.text).not.toContain("INTERSECT");
+    expect(plan.text).not.toContain("EXCEPT");
+    expect(plan.text).toContain(") kept WHERE ");
+    expect(plan.text).toMatch(/\w+\.resource_id = kept\.resource_id/);
+  });
+
+  it("recurses through usersets only when a reached relation accepts one", () => {
+    const usersetModel: AuthorizationModelDefinition = {
+      ...nestedThroughModel,
+      entities: [...nestedThroughModel.entities, { sourceName: "team", wireName: "team" }],
+      relations: [
+        {
+          authority: "system",
+          entity: "team",
+          sourceName: "member",
+          wireName: "member",
+          targets: [{ kind: "entity", entity: "user" }],
+        },
+        ...nestedThroughModel.relations.map((relation) =>
+          relation.entity === "organization" && relation.wireName === "manager"
+            ? {
+                ...relation,
+                targets: [...relation.targets, { kind: "subject-set" as const, entity: "team", relation: "member" }],
+              }
+            : relation,
+        ),
+      ],
+    };
+    const plan = compilePostgresLookup(usersetModel, "tenant-a", {
+      subject: { type: "user", id: "user-1" },
+      resourceType: "order",
+      permission: "review",
+    });
+
+    expect(plan.text).toContain("FROM subject_reachable child_relation");
+    expect(plan.text).toContain("tuple.subject_id = child_relation.resource_id");
+    expect(plan.text).toContain("UNION");
+    expect(plan.text).toMatch(/child_relation\.resource_kind = \$\d+ AND child_relation\.relation = ANY\(/);
   });
 
   it("uses only the fixed candidate binding for a fused predicate", () => {

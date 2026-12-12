@@ -4,9 +4,12 @@ import type {
   CompiledPermissionExpression,
   NormalizedResourceLookup,
 } from "./policy-model.js";
+import type { SqlReference } from "./compile-forward-policy.js";
 import { compileReverseExpressionQuery, compileReversePermission } from "./compile-reverse-policy.js";
+import { generatesFromWildcard } from "./wildcard-generation.js";
 import { SHARED_POLICY_BYTE_THRESHOLD } from "./compile-shared-point-check.js";
 import type { PostgresAccessFilter, ValidatedPostgresFilterInput } from "./compile-filter.js";
+import { buildSubjectReachabilityScope, collectReferencedRelationsForPermission } from "./expression-sharing.js";
 import {
   directSubjectReachability,
   type LazySqlParam,
@@ -29,6 +32,7 @@ type BranchCollectorContext = {
   readonly entity: string;
   readonly idColumn: string;
   readonly scopeColumns: Readonly<Record<string, string>>;
+  readonly subject: SqlReference;
 };
 
 export type ResolvedFilterPlan = {
@@ -84,15 +88,21 @@ export function buildPostgresResolveFilterPlan(
       entity: request.resourceType,
       idColumn: options.idColumn,
       scopeColumns: options.scopeColumns,
+      subject: { type: subjectTypeSql, id: subjectIdSql, entity: request.subject.type },
     },
     definition.expression,
   );
   if (branches === undefined) return undefined;
 
-  const usesUsersets = modelHasUsersetTargets(model);
+  const scope = buildSubjectReachabilityScope(
+    model,
+    collectReferencedRelationsForPermission(model, request.resourceType, request.permission),
+    request.subject.type,
+  );
+  const usesUsersets = modelHasUsersetTargets(model) && scope.usersetRelations.length > 0;
   const reachCte = usesUsersets
-    ? subjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder)
-    : directSubjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder);
+    ? subjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model, builder, scope)
+    : directSubjectReachability(namespaceSql(), subjectTypeSql, subjectIdSql, model.columnRelations, builder, scope);
   const withKeyword = usesUsersets || builder.hasRecursive ? "WITH RECURSIVE" : "WITH";
   const tagged = branches.map(
     (branch, index) =>
@@ -167,6 +177,9 @@ function collectResolvedBranches(
   if (expression.kind !== "exclude") {
     return collectPositiveBranches(ctx, expression);
   }
+  // A wildcard-generated exclusion would enumerate the namespace into an id
+  // array; compileFilter decides it per candidate instead.
+  if (generatesFromWildcard(ctx.model, ctx.entity, expression.exclude)) return undefined;
   const includeBranches = collectPositiveBranches(ctx, expression.include);
   if (includeBranches === undefined) return undefined;
   const excludeSql = compileReverseExpressionQuery(
@@ -176,7 +189,7 @@ function collectResolvedBranches(
     ctx.entity,
     expression.exclude,
     new Set(),
-    { deduplicate: false },
+    { deduplicate: false, subject: ctx.subject },
   );
   return [...includeBranches, { kind: "exclude", column: ctx.idColumn, innerSql: excludeSql }];
 }
@@ -208,7 +221,7 @@ function collectScopedThroughBranch(
     target.entity,
     target.permission,
     new Set(),
-    { deduplicate: false },
+    { deduplicate: false, subject: ctx.subject },
   );
   return [{ kind: "include", column, innerSql: allowedScopes }];
 }
@@ -238,7 +251,7 @@ function collectScopedAnyOfBranches(
       ctx.entity,
       restExpr,
       new Set(),
-      { deduplicate: false },
+      { deduplicate: false, subject: ctx.subject },
     );
     branches.push({ kind: "include", column: ctx.idColumn, innerSql: restSql });
   }

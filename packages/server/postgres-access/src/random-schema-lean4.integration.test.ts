@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   type AccessIrDefinition,
@@ -11,6 +10,7 @@ import {
 } from "@dads-framework/access";
 import type { PermissionQuery, RelationshipWrite } from "@dads-framework/spicedb-access";
 import { startUnmigratedTestPostgres } from "@dads-framework/postgres/testing";
+import { leanOracleAvailable } from "../test-support/lean-oracle-availability.js";
 import { expect, it } from "vitest";
 
 import { compileAccessPolicy } from "./compile-access-policy.js";
@@ -413,7 +413,7 @@ function generateWrites(seed: number, nowMs: number, mutualRecursion: boolean) {
   return { users, items, rows, writes };
 }
 
-it.runIf(existsSync(ORACLE_BIN))(
+it.runIf(leanOracleAvailable(ORACLE_BIN))(
   "matches Lean 4 oracle across randomized schemas on live PostgreSQL (multi-scopeColumns & resolveFilter)",
   async () => {
     const postgres = await startUnmigratedTestPostgres({ attributed: false });

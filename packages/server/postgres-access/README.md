@@ -210,7 +210,8 @@ listing, and relationship existence reads. Unknown permission names give denied
 checks, empty resource lookups, and `{ subjects: [], hasWildcard: false }` for
 `lookupSubjects`. Invalid tuple writes and failed storage operations reject.
 
-- **Compiled SQL list filters (`compileFilter` / `resolveFilter`)**: `authorization.compileFilter({ subject, permission, idColumn, scopeColumns?, paramOffset? })` and `authorization.resolveFilter(...)` accept either a typed `PermissionToken` (`document.permissions.view`, inferring `resourceType` automatically) or explicit `{ permission, resourceType }` wire strings, and return `{ sql, values }` so paginated, sorted `SELECT ... WHERE ... LIMIT N` queries filter authorized rows in one database round trip without loading ID lists into Node. Pass `scopeColumns: "auto"` to derive parent foreign-key mappings automatically from `columnRelations`. Validates `idColumn` strictly and fails closed to `FALSE` on unknown permissions.
+- **Only schema-declared facts grant access**: every read path matches the Lean 4 reference semantics in `formal/access-proofs`. An arrow follows a stored tuple only when its subject kind is a declared target of the relation, and a userset tuple (`entity:id#relation`) counts only when its relation declares exactly that `entity#relation` target. Rows written around `writeRelationships` validation, such as raw SQL inserts or tuples left behind by a schema change, therefore never grant access.
+- **Compiled SQL list filters (`compileFilter` / `resolveFilter`)**: `authorization.compileFilter({ subject, permission, idColumn, scopeColumns?, paramOffset? })` and `authorization.resolveFilter(...)` accept either a typed `PermissionToken` (`document.permissions.view`, inferring `resourceType` automatically) or explicit `{ permission, resourceType }` wire strings, and return `{ sql, values }` so paginated, sorted `SELECT ... WHERE ... LIMIT N` queries filter authorized rows in one database round trip without loading ID lists into Node. Pass `scopeColumns: "auto"` to derive parent foreign-key mappings automatically from `columnRelations`. Validates `idColumn` strictly and fails closed to `FALSE` on unknown permissions. Every branch of the returned predicate is `column [NOT] IN (subquery)` over a set PostgreSQL computes once per statement, walked from the subject's own relationships, so the estimated cost does not grow with the number of rows the application scans and stays clear of PostgreSQL's JIT threshold. With `scopeColumns`, parent branches test the foreign-key column against the parents the subject reaches, and `.unless()` exclusions test `idColumn` against the excluded resources the subject reaches.
 - **Column-backed relations (`columnRelations`)**: Bind single-target FK relations directly to columns on application tables (parent FKs such as `documents.org_id`, recursive self-FKs such as `folders.parent_id`, or direct actor FKs such as `documents.owner_id`, with either `text` or native `uuid` columns) so authorization reads them directly with zero dual-writes and zero duplicate tuple storage. `NULL` values mean no relationship. `writeRelationships` and `deleteRelationships` refuse manual mutations on column-backed relations to preserve a single source of truth. Share one binding list across multi-API hosts with `filterColumnRelationsForModel(model, bindings)`. Run `await authorization.verifyColumnRelations()` at startup to verify live columns and check reverse-lookup indexes, and generate recommended index DDL with `columnRelationIndexSql(bindings)`. Cannot be combined with `reuseLookupResultsOn`.
 - **Expiring relationships (`expiresAt`)**: `relationshipSchemaMigration` creates `expires_at timestamptz NULL` with a partial index (`dad_authorization_relationship_expires_at`). Existing v1 installations can apply the additive `relationshipExpirationMigration` (version 2). `writeRelationships` persists `expiresAt ?? null` with `ON CONFLICT (...) DO UPDATE SET expires_at = EXCLUDED.expires_at` so re-writing a tuple updates or clears its expiration. Every read (`check`, `checkMany`, `lookupResources`, `lookupSubjects`, `compileFilter`, `listDirectSubjects`, and `relationshipExists`) filters `(expires_at IS NULL OR expires_at > now())` using transaction-scoped Postgres `now()`.
 - **Polymorphic arrows**: Relations with multiple direct entity types (such as `parents: [organization, folder]`) lower parent arrows and `every()` across every target entity type that defines the target permission, matching `subject_kind` per branch across checks, resource lookups, filters, shared point checks, and subject lookups.
@@ -241,15 +242,61 @@ the exact same row IDs as `lookupResources` for every subject. Combine with
 `proveAccess` or `proveWorld` from `@dads-framework/access/testing` to run
 multi-step Postgres scenarios under a single `await`.
 
+### Docker gates (contributors)
+
+The container tier runs every `*.integration.test.ts` file against one shared
+PostgreSQL 16 container and one shared SpiceDB `serve-testing` container per
+run. Each file still gets a private database, and each SpiceDB caller gets a
+private datastore. Only one container of each starts, so container start-up
+does not compete with the queries under test, and a timeout means a query was
+slow. Docker must be running. Put a current Node first on `PATH`: Node 22.14
+breaks testcontainers' HTTP client, and Node 26 is known to work.
+
+```sh
+npm run oracle:build -w @dads-framework/postgres-access      # needs `lake` (elan) on PATH
+npm run test:docker-gates -w @dads-framework/postgres-access
+npm run benchmark:enterprise -w @dads-framework/postgres-access
+```
+
+`test:docker-gates` is the integration tier with `REQUIRE_LEAN_ORACLE=1`, so a
+missing Lean oracle fails the run instead of skipping the three Lean
+differential suites (the enterprise fuzzer among them). `test:integration` still
+skips them when the oracle is absent. `benchmark:enterprise` runs the
+enterprise benchmark on its own Docker Postgres with
+`ENTERPRISE_BENCHMARK_ENFORCE=1`, failing on any p95 over budget.
+`CONTAINER_PER_FILE=1 ALLOW_SLOW_TEST_MODE=1` restores one container per file.
+
 ### Optimize point checks
 
 For a direct node-postgres pool, opt in by passing
 `executor: preparePostgresChecks(pool)`. Share the wrapper across authorization
-namespaces. The wrapper can admit up to 64 distinct SQL shapes of at most 4 KiB
-each and 32 KiB total per pool lifetime. Other shapes execute unnamed, as do
-bulk checks, lookups, and writes. PostgreSQL decides when each connection can
-reuse a generic plan. New connections and the first checks on each connection
-still pay planning costs.
+namespaces. On a pool, each check checks out one connection, so the wrapper
+knows which connection holds which named statement. Each connection keeps at
+most 128 named statements and 256 KiB of their SQL text. A statement over
+16 KiB always runs unnamed. When a connection is full, the least recently used
+statement is removed with `DEALLOCATE` before the new one is named. Point
+checks and bulk checks are named; lookups, writes, and checks the compiler
+marks unpreparable run unnamed. PostgreSQL decides when each connection can reuse a generic plan. New
+connections and the first checks on each connection still pay planning costs.
+
+Pass `preparePostgresChecks(pool, { maxStatementBytes, maxStatementsPerConnection, maxBytesPerConnection })`
+to change the bounds. The first call for a pool fixes them. Size them against
+backend memory, not SQL text. On PostgreSQL 16 a prepared check's cached plans
+measured a median of about 70 times its SQL text (up to about 220 times). The
+default 256 KiB is therefore roughly 18 MB per connection, multiplied by the
+pool size.
+
+Names are never reused on a connection, so two SQL texts cannot share one
+name, even after eviction. node-postgres keeps its own record of every name it
+parsed, including removed ones. Once a connection has removed four times its
+byte bound, it stops naming new statements. It keeps naming the ones it
+holds and runs the rest unnamed. A working set larger than the bound therefore
+settles on a fixed set instead of evicting on every check. A failed
+`DEALLOCATE` or named check stops naming on that connection. A pooled
+connection in that state is destroyed instead of returned, as `pool.query`
+does for failed queries. On a pool, socket errors during a check reject the
+check, as they do for `pool.query`. A direct `pg.Client` is treated as one
+connection.
 
 Checks always read the facts visible to the executing transaction. The wrapper
 stores statement names and SQL shapes, and PostgreSQL stores plans per
@@ -264,15 +311,17 @@ match, it denies. If the traversal reaches its bound without deciding, the
 adapter runs the full check unnamed with the remaining query deadline.
 Small ordinary point checks may also use named statements when their policy
 has at most two arrows and four total relation or arrow references.
-Larger point checks, bulk checks, and Drizzle transactions run unnamed.
-A bulk branch with four to 32 linear arrows evaluates the complete
-permission once per distinct subject and joins the results to the original
-request ordinals. Mixed permissions, denials, and duplicate request rows
-keep their order in the same SQL statement.
+Drizzle transactions run unnamed.
 If a point policy expands beyond 64 KiB of forward SQL, the adapter compiles
-a single Boolean query that shares repeated permission expressions and matches
-the requested resource in PostgreSQL. It reads current relationship facts
-under the configured query deadline.
+a resource-first query instead: it starts from the requested resource and
+walks only the relationships that can reach it, sharing repeated permission
+expressions. A bulk check compiles every request in the batch into one such
+plan and joins the results back to the request ordinals, so mixed
+permissions, denials, and duplicate request rows keep their order in one SQL
+statement. Neither form scans the relationship table database-wide for
+`allOf`, `.unless()`, or wildcard branches; each operand is decided only for
+the resources the request names. Both read current relationship facts under
+the configured query deadline.
 
 ### Reuse large lookup results
 

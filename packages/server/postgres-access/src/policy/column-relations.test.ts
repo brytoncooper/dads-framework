@@ -174,8 +174,9 @@ describe("columnRelations UUID safety and lazy namespace parameters", () => {
       { subject, resource: docRef, permission: "strict_org_view" },
     ]);
     assertEveryPlaceholderReferenced(batch.text, batch.values);
-    expect(batch.text).toContain("col_tuple.id::text = (i.resource_id)::text");
-    expect(batch.text).toContain("col_tuple.owner_id::text = (i.subject_id)::text");
+    // Batches decide each seeded candidate row of the shared resource-first plan.
+    expect(batch.text).toContain("col_tuple.id::text = candidate.resource_id");
+    expect(batch.text).toContain("col_tuple.owner_id::text = candidate.subject_id");
 
     const lookup = compilePostgresLookup(policy.model, ns, {
       subject,
@@ -224,9 +225,10 @@ describe("columnRelations UUID safety and lazy namespace parameters", () => {
       permission: "view",
     });
     assertEveryPlaceholderReferenced(shared.text, shared.values);
-    expect(shared.text).toContain("col_direct.id::text");
-    expect(shared.text).toContain("col_tuple.id::text AS resource_id");
-    expect(shared.text).toContain("col_tuple.org_id::text = reached.resource_id");
+    // Resource-first: candidate ids compare and parent ids project as text.
+    expect(shared.text).toContain("col_tuple.id::text = candidate.resource_id");
+    expect(shared.text).toMatch(/through_tuple_\d+\.org_id::text AS resource_id/);
+    expect(shared.text).toMatch(/proven_parent\.resource_id = through_tuple_\d+\.org_id::text/);
 
     const sharedAll = compileSharedPointCheck(policy.model, ns, {
       subject,
@@ -234,9 +236,9 @@ describe("columnRelations UUID safety and lazy namespace parameters", () => {
       permission: "strict_org_view",
     });
     assertEveryPlaceholderReferenced(sharedAll.text, sharedAll.values);
-    expect(sharedAll.text).toContain("col_cand.id::text AS resource_id");
-    expect(sharedAll.text).toContain("col_cand.org_id::text = reached.resource_id");
-    expect(sharedAll.text).toContain("allowed_parent.resource_id = col_all.org_id::text");
+    expect(sharedAll.text).toMatch(/through_tuple_\d+\.id::text = candidate\.resource_id/);
+    expect(sharedAll.text).toMatch(/through_tuple_\d+\.org_id::text AS resource_id/);
+    expect(sharedAll.text).toMatch(/proven_parent\.resource_id = through_tuple_\d+\.org_id::text/);
 
     const captured: PostgresQuery[] = [];
     const auth = new PostgresAuthorization({

@@ -5,6 +5,8 @@ import type {
 } from "./policy-model.js";
 import { analyzePermissionCycles, type PermissionCyclePlan } from "./permission-cycles.js";
 import { compileRecursiveReverseLookup } from "./compile-recursive-policy.js";
+import { compileForwardExpression, type SqlReference } from "./compile-forward-policy.js";
+import { generatorFirst } from "./wildcard-generation.js";
 import { findColumnRelation } from "./column-relations.js";
 import {
   type LazySqlParam,
@@ -22,6 +24,8 @@ type ReverseContext = {
   readonly namespace: LazySqlParam;
   readonly active: Set<string>;
   readonly deduplicate: boolean;
+  readonly subject: SqlReference | undefined;
+  readonly referenced: Set<string> | undefined;
 };
 
 export type ReverseCompileOptions = {
@@ -31,6 +35,20 @@ export type ReverseCompileOptions = {
    * semi-join. Defaults to `true`.
    */
   readonly deduplicate?: boolean;
+  /**
+   * The bound subject. When given, `&` generates rows from one operand and
+   * `-` from its include only; the other operands are decided per row, so a
+   * wildcard operand never enumerates the namespace.
+   */
+  readonly subject?: SqlReference;
+  /** Receives `entity\0relation` of every relation the plan reads from `subject_reachable`. */
+  readonly referenced?: Set<string>;
+  /**
+   * The caller dedupes the result itself (`SELECT DISTINCT ...`), so the root
+   * `|` and arrow skip their own DISTINCT/UNION pass over every reached id.
+   * Inner hops still dedupe, so duplicates never compound across hops.
+   */
+  readonly rootDeduplicatedByCaller?: boolean;
 };
 
 /** Compiles the set of resource IDs matching one permission expression. */
@@ -50,6 +68,8 @@ export function compileReverseExpressionQuery(
     namespace,
     active,
     deduplicate: options?.deduplicate ?? true,
+    subject: options?.subject,
+    referenced: options?.referenced,
   };
   return compileReverseExpression(context, entity, expression);
 }
@@ -71,11 +91,18 @@ export function compileReversePermission(
     namespace,
     active,
     deduplicate: options?.deduplicate ?? true,
+    subject: options?.subject,
+    referenced: options?.referenced,
   };
-  return compileReversePermissionNode(context, entity, permissionName);
+  return compileReversePermissionNode(context, entity, permissionName, options?.rootDeduplicatedByCaller === true);
 }
 
-function compileReversePermissionNode(context: ReverseContext, entity: string, permissionName: string): string {
+function compileReversePermissionNode(
+  context: ReverseContext,
+  entity: string,
+  permissionName: string,
+  rootDeduplicatedByCaller = false,
+): string {
   const definition = context.model.permissions.find(
     (candidate) => candidate.wireName === permissionName && candidate.entity === entity,
   );
@@ -97,7 +124,9 @@ function compileReversePermissionNode(context: ReverseContext, entity: string, p
     throw new Error("Postgres SQL compilation does not support a cycle through permissions.");
   context.active.add(identity);
   try {
-    return compileReverseExpression(context, entity, definition.expression);
+    return rootDeduplicatedByCaller
+      ? compileUndeduplicatedRoot(context, entity, definition.expression)
+      : compileReverseExpression(context, entity, definition.expression);
   } finally {
     context.active.delete(identity);
   }
@@ -109,6 +138,7 @@ function compileReverseExpression(
   expression: CompiledPermissionExpression,
 ): string {
   if (expression.kind === "relation") {
+    context.referenced?.add(permissionIdentity(entity, expression.relation));
     const resourceKind = context.builder.value(entity);
     const relation = context.builder.value(expression.relation);
     return `SELECT subject_reachable.resource_id FROM subject_reachable WHERE subject_reachable.resource_kind = ${resourceKind} AND subject_reachable.relation = ${relation}`;
@@ -121,15 +151,80 @@ function compileReverseExpression(
     const targets = resolveArrowTargets(context.model, entity, expression);
     return compileReverseThroughAll(context, entity, expression.relation, targets);
   }
-  if (expression.kind === "exclude") {
-    const include = compileReverseExpression(context, entity, expression.include);
-    const exclude = compileReverseExpression(context, entity, expression.exclude);
-    return `(${include}) EXCEPT (${exclude})`;
+  if (expression.kind === "exclude") return compileReverseExclude(context, entity, expression);
+  return compileReverseOperands(context, entity, expression);
+}
+
+/** The root's `|` operands and arrow hops, left for the caller's single DISTINCT. */
+function compileUndeduplicatedRoot(
+  context: ReverseContext,
+  entity: string,
+  expression: CompiledPermissionExpression,
+): string {
+  if (expression.kind === "any-of") {
+    return expression.expressions
+      .map((child) => `(${compileUndeduplicatedRoot(context, entity, child)})`)
+      .join(" UNION ALL ");
+  }
+  if (expression.kind === "through") {
+    return resolveArrowTargets(context.model, entity, expression)
+      .map((target) => `(${compileReverseThroughBranch(context, entity, expression.relation, target, false)})`)
+      .join(" UNION ALL ");
+  }
+  return compileReverseExpression(context, entity, expression);
+}
+
+function compileReverseExclude(
+  context: ReverseContext,
+  entity: string,
+  expression: Extract<CompiledPermissionExpression, { kind: "exclude" }>,
+): string {
+  const include = compileReverseExpression(context, entity, expression.include);
+  if (context.subject !== undefined) {
+    return keptWhere(include, `NOT (${decidedPerRow(context, entity, expression.exclude)})`);
+  }
+  const exclude = compileReverseExpression(context, entity, expression.exclude);
+  return `(${include}) EXCEPT (${exclude})`;
+}
+
+function compileReverseOperands(
+  context: ReverseContext,
+  entity: string,
+  expression: Extract<CompiledPermissionExpression, { kind: "any-of" | "all-of" }>,
+): string {
+  if (expression.kind === "all-of" && context.subject !== undefined) {
+    const [generator, ...rest] = generatorFirst(context.model, entity, expression.expressions);
+    if (generator !== undefined && rest.length > 0) {
+      const generated = compileReverseExpression(context, entity, generator);
+      return keptWhere(generated, rest.map((operand) => `(${decidedPerRow(context, entity, operand)})`).join(" AND "));
+    }
   }
   const operator = expression.kind === "any-of" ? (context.deduplicate ? "UNION" : "UNION ALL") : "INTERSECT";
   return expression.expressions
     .map((child) => `(${compileReverseExpression(context, entity, child)})`)
     .join(` ${operator} `);
+}
+
+/** Generated rows that also satisfy a per-row predicate over `kept.resource_id`. */
+function keptWhere(generated: string, predicate: string): string {
+  return `SELECT kept.resource_id FROM (${generated}) kept WHERE ${predicate}`;
+}
+
+/** Decides `expression` for the generated row `kept` and the bound subject. */
+function decidedPerRow(context: ReverseContext, entity: string, expression: CompiledPermissionExpression): string {
+  if (context.subject === undefined) throw new Error("Per-row reverse filtering needs a bound subject");
+  return compileForwardExpression(
+    {
+      model: context.model,
+      cycles: context.cycles,
+      builder: context.builder,
+      namespace: context.namespace,
+      subject: context.subject,
+      active: new Set(),
+    },
+    { type: context.builder.value(entity), id: "kept.resource_id", entity },
+    expression,
+  );
 }
 
 function compileReverseThrough(
@@ -150,9 +245,11 @@ function compileReverseThroughBranch(
   entity: string,
   relationName: string,
   target: CompiledArrowTarget,
+  distinct = true,
 ): string {
   const { builder } = context;
   const throughAlias = builder.throughAlias();
+  const select = distinct ? "SELECT DISTINCT" : "SELECT";
   const relatedResourceIds = compileReversePermissionNode(context, target.entity, target.permission);
   const columnRel = findColumnRelation(context.model, entity, relationName);
   if (columnRel !== undefined) {
@@ -162,7 +259,7 @@ function compileReverseThroughBranch(
         JOIN ${columnRel.table} ${throughAlias}
           ON ${throughAlias}.${columnRel.targetIdColumn}::text = related_resource.resource_id`;
     }
-    return `SELECT DISTINCT match.resource_id
+    return `${select} match.resource_id
       FROM (${relatedResourceIds}) related_resource
       CROSS JOIN LATERAL (
         SELECT ${throughAlias}.${columnRel.idColumn}::text AS resource_id
@@ -191,7 +288,7 @@ function compileReverseThroughBranch(
   // Keep the reached IDs on the outer side of this hop. Without the
   // fence Postgres can re-run the inner permission chain for each found
   // resource, particularly when tuple statistics lag writes.
-  return `SELECT DISTINCT match.resource_id
+  return `${select} match.resource_id
     FROM (${relatedResourceIds}) related_resource
     CROSS JOIN LATERAL (
       SELECT ${throughAlias}.resource_id

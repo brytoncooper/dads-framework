@@ -19,6 +19,7 @@ import {
   buildTupleThroughAllSql,
   buildTupleThroughSql,
 } from "./shared-policy-through.js";
+import type { PerRowOperands } from "./shared-policy-per-row.js";
 import {
   isPolymorphicRelation,
   type LazySqlParam,
@@ -34,6 +35,7 @@ import {
  */
 export class SharedPolicyCompiler {
   readonly queries: string[] = [];
+  /** `permissionIdentity(entity, relation)` keys read from `subject_reachable`. */
   readonly referencedRelations = new Set<string>();
   readonly #compiled = new Map<string, string | null>();
   readonly #permissions = new Map<string, string | null>();
@@ -49,6 +51,8 @@ export class SharedPolicyCompiler {
     private readonly builder: QueryBuilder,
     private readonly namespace: LazySqlParam,
     private readonly subjectEntity: string | undefined,
+    /** When given, `&` and `-` operands other than the generator are decided per generated row. */
+    private readonly perRow?: PerRowOperands,
   ) {}
 
   literal(value: string): string {
@@ -57,6 +61,11 @@ export class SharedPolicyCompiler {
     const placeholder = this.builder.value(value);
     this.#literals.set(value, placeholder);
     return placeholder;
+  }
+
+  /** The CTE holding every `(resource_kind, resource_id)` satisfying `expression` on `entity`. */
+  expression(entity: string, expression: CompiledPermissionExpression): string | null {
+    return this.#expression(entity, expression);
   }
 
   permission(entity: string, name: string): string | null {
@@ -199,9 +208,12 @@ export class SharedPolicyCompiler {
     if (!canSubjectReachRelation(this.reachability, entity, relationName, this.subjectEntity)) {
       return null;
     }
-    this.referencedRelations.add(relationName);
+    this.referencedRelations.add(permissionIdentity(entity, relationName));
+    const resourceKind = this.literal(entity);
     const relation = this.literal(relationName);
-    return this.#pushCte(`SELECT resource_kind, resource_id FROM subject_reachable WHERE relation = ${relation}`);
+    return this.#pushCte(
+      `SELECT resource_kind, resource_id FROM subject_reachable WHERE resource_kind = ${resourceKind} AND relation = ${relation}`,
+    );
   }
 
   #exclude(
@@ -211,6 +223,10 @@ export class SharedPolicyCompiler {
   ): string | null {
     const include = this.#expression(entity, includeExpr);
     if (include === null) return null;
+    if (this.perRow !== undefined) {
+      const body = this.perRow.excludeBody(entity, include, excludeExpr);
+      return body === undefined ? include : this.#pushCte(body);
+    }
     const exclude = this.#expression(entity, excludeExpr);
     if (exclude === null) return include;
     return this.#pushCte(`SELECT * FROM ${include} EXCEPT SELECT * FROM ${exclude}`);
@@ -245,16 +261,22 @@ export class SharedPolicyCompiler {
     const cacheKey = `${entity}\u0000rs:${relations.join(",")}`;
     const cached = this.#compiled.get(cacheKey);
     if (cached !== undefined) return cached;
-    for (const name of relations) this.referencedRelations.add(name);
+    for (const name of relations) this.referencedRelations.add(permissionIdentity(entity, name));
+    const resourceKind = this.literal(entity);
     const placeholders = relations.map((name) => this.literal(name));
     const alias = this.#pushCte(
-      `SELECT resource_kind, resource_id FROM subject_reachable WHERE relation IN (${placeholders.join(", ")})`,
+      `SELECT resource_kind, resource_id FROM subject_reachable WHERE resource_kind = ${resourceKind} AND relation IN (${placeholders.join(", ")})`,
     );
     this.#compiled.set(cacheKey, alias);
     return alias;
   }
 
   #allOf(entity: string, expressions: readonly CompiledPermissionExpression[]): string | null {
+    if (this.perRow !== undefined) {
+      const decided = this.perRow.allOf(entity, expressions, (generator) => this.#expression(entity, generator));
+      if (decided === null) return null;
+      return decided.body === undefined ? decided.generated : this.#pushCte(decided.body);
+    }
     const children = new Set<string>();
     for (const child of flattenAssociative("all-of", expressions)) {
       const alias = this.#expression(entity, child);
@@ -280,9 +302,8 @@ export class SharedPolicyCompiler {
       .join(",")}`;
     const cached = this.#compiled.get(cacheKey);
     if (cached !== undefined) return cached;
-    const polymorphic = isPolymorphicRelation(this.model, entity, expression.relation);
     const branches = resolved.map((entry) =>
-      this.#throughBranch(entity, expression.relation, entry.target, entry.child, polymorphic),
+      this.#throughBranch(entity, expression.relation, entry.target, entry.child),
     );
     const body =
       branches.length === 1 && branches[0] !== undefined
@@ -309,13 +330,7 @@ export class SharedPolicyCompiler {
     return resolved;
   }
 
-  #throughBranch(
-    entity: string,
-    name: string,
-    target: CompiledArrowTarget,
-    child: string,
-    polymorphic: boolean,
-  ): string {
+  #throughBranch(entity: string, name: string, target: CompiledArrowTarget, child: string): string {
     const columnRel = findColumnRelation(this.model, entity, name);
     if (columnRel !== undefined) {
       return buildColumnThroughSql(columnRel, child, (value) => this.literal(value));
@@ -325,7 +340,6 @@ export class SharedPolicyCompiler {
       child,
       relationName: name,
       target,
-      polymorphic,
       namespace: this.namespace(),
       literal: (value) => this.literal(value),
     });
@@ -364,7 +378,6 @@ export class SharedPolicyCompiler {
             child,
             relationName: name,
             target,
-            polymorphic,
             namespace: this.namespace(),
             literal,
           }),

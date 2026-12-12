@@ -1,6 +1,6 @@
 {
   "name": "@dads-framework/postgres-access",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -25,10 +25,10 @@
     "BENCHMARK.md"
   ],
   "dependencies": {
-    "@dads-framework/access": "0.6.6"
+    "@dads-framework/access": "0.6.7"
   },
   "peerDependencies": {
-    "@dads-framework/postgres": "0.6.6",
+    "@dads-framework/postgres": "0.6.7",
     "drizzle-orm": "^0.45.2"
   },
   "peerDependenciesMeta": {
@@ -40,8 +40,8 @@
     }
   },
   "devDependencies": {
-    "@dads-framework/postgres": "0.6.6",
-    "@dads-framework/spicedb-access": "0.6.6",
+    "@dads-framework/postgres": "0.6.7",
+    "@dads-framework/spicedb-access": "0.6.7",
     "@types/pg": "^8.20.0",
     "drizzle-orm": "^0.45.2",
     "pg": "^8.21.0",
@@ -54,7 +54,10 @@
     "test": "vitest run",
     "typecheck": "tsc -b --pretty false",
     "test:integration": "VITEST_TIER=integration vitest run",
-    "benchmark": "VITEST_TIER=benchmark vitest run"
+    "test:docker-gates": "REQUIRE_LEAN_ORACLE=1 VITEST_TIER=integration vitest run",
+    "benchmark": "VITEST_TIER=benchmark vitest run",
+    "benchmark:enterprise": "ENTERPRISE_BENCHMARK_ENFORCE=1 VITEST_TIER=benchmark vitest run src/enterprise-schema.benchmark.test.ts",
+    "oracle:build": "cd ../../../formal/access-proofs && lake build dads-access-oracle"
   },
   "license": "MIT",
   "repository": {

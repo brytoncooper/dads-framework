@@ -15,7 +15,6 @@ import { type PostgresQuery, type PostgresRow } from "./postgres-types.js";
 import type { PostgresFilterQuery, PostgresAccessFilter } from "./policy/compile-filter.js";
 import { verifyPostgresColumnRelations, type ColumnRelationCheckResult } from "./policy/column-relations.js";
 import { runCompilePostgresFilter, runResolvePostgresFilter } from "./policy/run-filter.js";
-import { compilePostgresSubjectLookup } from "./policy/compile-subject-lookup.js";
 import type { NormalizedPermissionCheck } from "./policy/policy-model.js";
 
 import {
@@ -182,7 +181,7 @@ export class PostgresAuthorization extends Authorization {
     requireSubjectLookupInput(query);
     const permission = this.#compiled.policy.permissionName(query.resource.type, query.permission);
     if (permission === undefined) return { subjects: [], hasWildcard: false };
-    const compiled = compilePostgresSubjectLookup(this.#compiled.policy.model, this.#options.namespace, {
+    const compiled = this.#compiled.subjectLookups.lookup(this.#options.namespace, {
       resource: query.resource,
       permission,
       subjectType: query.subjectType,

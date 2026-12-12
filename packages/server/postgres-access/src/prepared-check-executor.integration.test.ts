@@ -107,6 +107,9 @@ describe("prepared checks on a real connection", () => {
       const check = executor.queryCheck?.bind(executor);
       if (check === undefined) throw new Error("Expected named checks");
       const pending = check({ text: "SELECT pg_sleep(10) IS NULL AS allowed" });
+      // Attach the assertion before awaiting the kill: the check can reject
+      // before the kill query returns, and an unobserved rejection is reported.
+      const rejected = expect(pending).rejects.toThrow();
       for (let attempt = 0; attempt < 50; attempt += 1) {
         const killed = await postgres.pool.query<{ killed: boolean }>(
           "SELECT pg_terminate_backend(pid) AS killed FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep(10)%' AND pid <> pg_backend_pid()",
@@ -114,7 +117,7 @@ describe("prepared checks on a real connection", () => {
         if (killed.rows.length > 0) break;
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      await expect(pending).rejects.toThrow();
+      await rejected;
       // The pool replaces the destroyed connection and keeps answering.
       expect((await check({ text: shape(3), values: ["3"] })).rows).toEqual([{ allowed: true }]);
     } finally {

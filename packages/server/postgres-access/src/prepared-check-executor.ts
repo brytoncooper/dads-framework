@@ -18,7 +18,7 @@ type ErrorListener = (error: Error) => void;
 /** A `pg.PoolClient`; its socket errors arrive as events, which `pool.query` also listens for. */
 type CheckedOutConnection = NamedStatementConnection & {
   release(destroy?: Error | boolean): void;
-  once?(event: "error", listener: ErrorListener): unknown;
+  on?(event: "error", listener: ErrorListener): unknown;
   removeListener?(event: "error", listener: ErrorListener): unknown;
 };
 
@@ -109,10 +109,24 @@ async function checkOnPooledConnection(
   const connection = await pool.connect();
   const cache = cacheFor(connection);
   // As `pool.query` does: a socket error while checked out rejects this check
-  // instead of surfacing as an unhandled `error` event.
-  let socketError: ((error: Error) => void) | undefined;
-  const onError: ErrorListener = (error) => socketError?.(error);
-  connection.once?.("error", onError);
+  // instead of surfacing as an unhandled `error` event. The listener stays
+  // attached until release, and the first error releases the connection at
+  // once, so a second event from the same dying socket (pg can emit both the
+  // server's FATAL and "Connection terminated unexpectedly") always reaches
+  // either this listener or the pool's own.
+  let released = false;
+  const release = (destroy: Error | boolean): void => {
+    if (released) return;
+    released = true;
+    connection.removeListener?.("error", onError);
+    connection.release(destroy);
+  };
+  let socketError: ErrorListener | undefined;
+  const onError: ErrorListener = (error) => {
+    release(error);
+    socketError?.(error);
+  };
+  connection.on?.("error", onError);
   let result: PostgresQueryResult;
   try {
     result = await Promise.race([
@@ -122,15 +136,13 @@ async function checkOnPooledConnection(
       }),
     ]);
   } catch (error) {
-    connection.removeListener?.("error", onError);
     // A failed check never returns its connection to the pool.
-    connection.release(error instanceof Error ? error : true);
+    release(error instanceof Error ? error : true);
     throw error;
   }
-  connection.removeListener?.("error", onError);
   // A connection whose server-side statements are unknown (a failed
   // DEALLOCATE) is closed rather than reused.
-  connection.release(cache.stats.closed);
+  release(cache.stats.closed);
   return result;
 }
 

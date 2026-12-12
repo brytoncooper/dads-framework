@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import type { PostgresQuery } from "./postgres-types.js";
 import {
@@ -235,7 +236,7 @@ describe("preparePostgresChecks on a pool", () => {
     const connection = {
       ...fakeConnection(),
       query: () => new Promise<never>(() => undefined),
-      once(_event: "error", listener: (error: Error) => void) {
+      on(_event: "error", listener: (error: Error) => void) {
         listeners.push(listener);
       },
       removeListener(_event: "error", listener: (error: Error) => void) {
@@ -257,6 +258,42 @@ describe("preparePostgresChecks on a pool", () => {
     await expect(pending).rejects.toBe(socket);
     expect(released).toEqual([socket]);
     expect(listeners).toEqual([]);
+  });
+
+  it("leaves no gap without an error listener when a dying socket emits twice", async () => {
+    // pg can emit the server's FATAL (57P01) and then "Connection terminated
+    // unexpectedly" back to back; an EventEmitter throws on an unheard error.
+    const emitter = new EventEmitter();
+    const released: (Error | boolean | undefined)[] = [];
+    const poolHeard: Error[] = [];
+    const connection = {
+      ...fakeConnection(),
+      query: () => new Promise<never>(() => undefined),
+      on(event: "error", listener: (error: Error) => void) {
+        emitter.on(event, listener);
+      },
+      removeListener(event: "error", listener: (error: Error) => void) {
+        emitter.removeListener(event, listener);
+      },
+      release(destroy?: Error | boolean) {
+        released.push(destroy);
+        // pg-pool re-attaches its own idle listener on release.
+        emitter.on("error", (error: Error) => poolHeard.push(error));
+      },
+    };
+    const check = requireCheck(
+      createPreparedCheckExecutor(fakePool([connection]), DEFAULT_PREPARED_CHECK_LIMITS, String),
+    );
+    const pending = check({ text: "SELECT 1" });
+    await Promise.resolve();
+    await Promise.resolve();
+    const fatal = new Error("terminating connection due to administrator command");
+    const ended = new Error("Connection terminated unexpectedly");
+    emitter.emit("error", fatal);
+    emitter.emit("error", ended);
+    await expect(pending).rejects.toBe(fatal);
+    expect(released).toEqual([fatal]);
+    expect(poolHeard).toEqual([ended]);
   });
 
   it("treats a direct pg.Client as one connection, not a pool", async () => {

@@ -71,6 +71,23 @@ export class QueryBuilder {
     };
   }
 
+  /** The placeholder index the next bound value receives. */
+  get nextPlaceholder(): number {
+    return this.#paramOffset + this.values.length;
+  }
+
+  /**
+   * Appends the values of a sub-statement compiled on `new QueryBuilder(this.nextPlaceholder)`,
+   * so a sub-statement that is compiled and then discarded never leaves an unbound placeholder.
+   */
+  absorb(child: QueryBuilder): void {
+    if (child.#paramOffset !== this.nextPlaceholder) {
+      throw new Error("QueryBuilder.absorb: child was not started at this builder's next placeholder");
+    }
+    this.values.push(...child.values);
+    if (child.hasRecursive) this.markRecursive();
+  }
+
   get throughCount(): number {
     return this.#throughAliasCount;
   }

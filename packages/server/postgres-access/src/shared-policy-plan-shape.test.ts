@@ -172,9 +172,11 @@ describe("defect 8: a scoped filter never drops scopeColumns for a shared actor-
     expect(plain.sql).toMatch(/point_policy_\d+\(resource_kind, resource_id\) AS MATERIALIZED/);
   });
 
-  it("defect 8: the scoped filter is decided per candidate row instead", () => {
-    expect(scoped.sql).not.toMatch(/point_policy_\d+\(resource_kind, resource_id\) AS MATERIALIZED/);
-    expect(scoped.sql).toContain("(x.id)::text AS resource_id");
+  it("defect 8: the scoped filter keeps its scope column and never correlates to a candidate row", () => {
+    expect(scoped.sql).toContain("(x.order_id)::text IN (");
+    // Each row only probes uncorrelated sets, so planner cost never scales with rows × policy size.
+    const probes = /\(x\.\w+\)::text (?:NOT )?IN \(/g;
+    expect(scoped.sql.replace(probes, "")).not.toMatch(/\bx\.\w+/);
   });
 });
 

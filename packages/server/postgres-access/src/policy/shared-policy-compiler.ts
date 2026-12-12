@@ -63,6 +63,11 @@ export class SharedPolicyCompiler {
     return placeholder;
   }
 
+  /** The CTE holding every `(resource_kind, resource_id)` satisfying `expression` on `entity`. */
+  expression(entity: string, expression: CompiledPermissionExpression): string | null {
+    return this.#expression(entity, expression);
+  }
+
   permission(entity: string, name: string): string | null {
     const identity = permissionIdentity(entity, name);
     const cached = this.#permissions.get(identity);

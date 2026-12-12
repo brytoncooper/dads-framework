@@ -265,8 +265,7 @@ describe("columnRelations UUID safety and lazy namespace parameters", () => {
     expect(filter.sql).toContain("(documents.org_id)::text IN (");
     expect(filter.sql).toContain("(documents.folder_id)::text IN (");
     expect(filter.sql).toContain("(documents.id)::text IN (");
-    expect(filter.sql).toContain("AND NOT EXISTS (WITH RECURSIVE");
-    expect(filter.sql).toContain("(documents.id)::text AS resource_id");
+    expect(filter.sql).toContain("(documents.id)::text NOT IN (");
 
     await auth.relationshipExists({
       resourceType: "document",

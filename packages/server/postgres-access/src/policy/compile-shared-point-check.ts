@@ -2,6 +2,7 @@ import type { CompiledAuthorizationQuery } from "./compile-postgres-policy.js";
 import type { PostgresAccessFilter } from "./compile-filter.js";
 import type {
   AuthorizationModelDefinition,
+  CompiledPermissionExpression,
   NormalizedPermissionCheck,
   NormalizedResourceLookup,
 } from "./policy-model.js";
@@ -22,13 +23,16 @@ import {
 /** Byte threshold above which point, lookup, and filter compilers switch to CTE-shared plans. */
 export const SHARED_POLICY_BYTE_THRESHOLD = 16 * 1024;
 
-type SharedPointBinding = {
+/** What an actor-first shared plan proves: a named permission or one of its operands. */
+export type SharedPlanTarget = { readonly permission: string } | { readonly expression: CompiledPermissionExpression };
+
+export type SharedPointBinding = {
   readonly namespace: LazySqlParam;
   readonly subjectKind: string;
   readonly subjectId: string;
   readonly subjectEntity: string;
   readonly resourceEntity: string;
-  readonly permission: string;
+  readonly target: SharedPlanTarget;
 };
 
 type CompiledSharedPlan = {
@@ -87,7 +91,7 @@ export function compileSharedLookup(
     subjectId: builder.value(request.subject.id),
     subjectEntity: request.subject.type,
     resourceEntity: request.resourceType,
-    permission: request.permission,
+    target: { permission: request.permission },
   });
   if (compiled === null) {
     return Object.freeze({ kind: "lookup", text: "SELECT ''::text AS resource_id WHERE false", values: [] });
@@ -119,7 +123,7 @@ export function compileSharedFilter(
     subjectId: builder.value(request.subject.id),
     subjectEntity: request.subject.type,
     resourceEntity: request.resourceType,
-    permission: request.permission,
+    target: { permission: request.permission },
   });
   if (compiled === null) {
     return Object.freeze({ sql: "FALSE", values: [] });
@@ -132,6 +136,24 @@ export function compileSharedFilter(
       WHERE resource_kind = ${resourceKind}))`,
     values: builder.values,
   });
+}
+
+/**
+ * An uncorrelated `SELECT resource_id` of every `resourceEntity` the subject
+ * reaches for `target`, walked actor-first from the subject's own tuples and
+ * memberships; `null` when no relationship can satisfy it.
+ */
+export function compileSharedAllowedSet(
+  model: AuthorizationModelDefinition,
+  builder: QueryBuilder,
+  binding: SharedPointBinding,
+): string | null {
+  const compiled = compileSharedPointPlan(model, builder, binding);
+  if (compiled === null) return null;
+  return `${compiled.withClause}
+      SELECT resource_id
+      FROM ${compiled.allowed}
+      WHERE resource_kind = ${compiled.literal(binding.resourceEntity)}`;
 }
 
 function compileSharedPointPlan(
@@ -163,7 +185,11 @@ function compileSharedPointPlan(
     binding.subjectEntity,
     perRow,
   );
-  const allowed = compiler.permission(binding.resourceEntity, binding.permission);
+  const { target } = binding;
+  const allowed =
+    "permission" in target
+      ? compiler.permission(binding.resourceEntity, target.permission)
+      : compiler.expression(binding.resourceEntity, target.expression);
   if (allowed === null) return null;
   const decidedPerRow = perRow.ctes();
   // Per-row CTEs follow the actor-first CTEs that seed them and are referenced

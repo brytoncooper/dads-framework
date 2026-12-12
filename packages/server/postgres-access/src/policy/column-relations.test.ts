@@ -174,8 +174,9 @@ describe("columnRelations UUID safety and lazy namespace parameters", () => {
       { subject, resource: docRef, permission: "strict_org_view" },
     ]);
     assertEveryPlaceholderReferenced(batch.text, batch.values);
-    expect(batch.text).toContain("col_tuple.id::text = (i.resource_id)::text");
-    expect(batch.text).toContain("col_tuple.owner_id::text = (i.subject_id)::text");
+    // Batches decide each seeded candidate row of the shared resource-first plan.
+    expect(batch.text).toContain("col_tuple.id::text = candidate.resource_id");
+    expect(batch.text).toContain("col_tuple.owner_id::text = candidate.subject_id");
 
     const lookup = compilePostgresLookup(policy.model, ns, {
       subject,

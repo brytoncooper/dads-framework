@@ -79,7 +79,8 @@ it("matches forward checks on varying graphs, raw edges, and revocations", async
         ...point,
         permission: "wide",
       });
-      expect(dispatched.canPrepare).toBe(false);
+      // The executor's statement-cache byte cap decides; the compiler no longer refuses.
+      expect(dispatched.canPrepare).toBe(true);
       expect(dispatched.text).toContain("point_policy_");
       expect(Buffer.byteLength(dispatched.text)).toBeLessThan(10_000);
       expect(readDecisionFlag((await client.query<{ allowed: unknown }>(dispatched)).rows[0])).toBe(true);

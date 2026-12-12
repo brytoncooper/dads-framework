@@ -10,7 +10,11 @@ import {
   tupleHops,
 } from "../test-support/sql-plan-shape.js";
 import { compileAccessPolicy } from "./compile-access-policy.js";
-import { compilePostgresCheck, compilePostgresCheckMany } from "./policy/compile-postgres-policy.js";
+import {
+  compilePostgresCheck,
+  compilePostgresCheckMany,
+  compilePostgresLookup,
+} from "./policy/compile-postgres-policy.js";
 import { compileSharedLookup, compileSharedPointCheck } from "./policy/compile-shared-point-check.js";
 import { modelHasUsersetTargets } from "./policy/policy-sql.js";
 
@@ -62,7 +66,14 @@ describe("defect 5: subject_reachable scopes usersets and wildcards by resource_
   });
   const reachable = namedCtes(inlineParams(compiled.text, compiled.values ?? []), "subject_reachable")[0]?.body ?? "";
   const usersetStep = reachable.slice(reachable.indexOf("FROM subject_reachable child_relation"));
-  const wildcardBranch = groupAround(reachable, "direct_tuple.subject_is_wildcard = true") ?? "";
+  // Wildcards enter the closure only as a sole positive generator (defect 2), as in organization#tenant.
+  const tenant = compileSharedLookup(model, "plan", {
+    subject: user,
+    resourceType: E.organization,
+    permission: "tenant",
+  });
+  const tenantReachable = namedCtes(inlineParams(tenant.text, tenant.values ?? []), "subject_reachable")[0]?.body ?? "";
+  const wildcardBranch = groupAround(tenantReachable, "direct_tuple.subject_is_wildcard = true") ?? "";
 
   it("precondition: the plan recurses through usersets and reads wildcards", () => {
     expect(usersetStep).toContain("child_relation.relation");
@@ -75,6 +86,37 @@ describe("defect 5: subject_reachable scopes usersets and wildcards by resource_
 
   it("defect 5: the wildcard branch constrains direct_tuple.resource_kind", () => {
     expect(constrains(wildcardBranch, "direct_tuple.resource_kind")).toBe(true);
+  });
+});
+
+describe("defect 2: & and - never read a wildcard operand into subject_reachable", () => {
+  // execution#discover intersects with mode_* wildcards and subtracts operands that reach them.
+  const shared = compileSharedLookup(model, "plan", {
+    subject: user,
+    resourceType: E.execution,
+    permission: "discover",
+  });
+  const sharedReachable = namedCtes(inlineParams(shared.text, shared.values ?? []), "subject_reachable")[0]?.body ?? "";
+  const inline = compilePostgresLookup(model, "plan", {
+    subject: { type: E.companyActor, id: "a0" },
+    resourceType: E.order,
+    permission: "view",
+  });
+  const inlineSql = inlineParams(inline.text, inline.values ?? []);
+  const inlineReachable = namedCtes(inlineSql, "subject_reachable")[0]?.body ?? "";
+
+  it("precondition: both plans decide a wildcard-reaching operand", () => {
+    expect(inlineParams(shared.text, shared.values ?? [])).toContain("generated_row");
+    expect(inlineSql).toContain("'platform_tenancy'");
+  });
+
+  it("defect 2: the shared lookup closure reads no wildcard", () => {
+    expect(sharedReachable).not.toContain("subject_is_wildcard = true");
+  });
+
+  it("defect 2: the inline lookup closure never reads platform_tenancy", () => {
+    expect(inlineReachable).not.toContain("platform_tenancy");
+    expect(inlineSql).not.toMatch(/\b(?:INTERSECT|EXCEPT)\b/);
   });
 });
 

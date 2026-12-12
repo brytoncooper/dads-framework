@@ -17,6 +17,8 @@ export type DemandPlanContext = {
   readonly namespace: LazySqlParam;
   readonly literal: (value: string) => string;
   readonly possible: PermissionPossibility;
+  /** Distinguishes this plan's CTE names from other plans in the same statement. */
+  readonly aliasPrefix?: string;
 };
 
 /** One arrow occurrence whose parents a candidate of `from` needs proven. */
@@ -75,6 +77,11 @@ export class DemandPlan {
     return node.ok;
   }
 
+  /** True when some subject of the plan's types could satisfy `expression` on `entity`. */
+  possible(entity: string, expression: CompiledPermissionExpression): boolean {
+    return this.#context.possible.expression(entity, expression);
+  }
+
   /** The plan's CTE definitions. Call once, after every root is registered. */
   ctes(): readonly string[] {
     if (this.#emitted) throw new Error("A demand plan emits its CTEs once");
@@ -85,7 +92,7 @@ export class DemandPlan {
   }
 
   #nextIndex(): string {
-    const index = String(this.#aliasCount);
+    const index = `${this.#context.aliasPrefix ?? ""}${String(this.#aliasCount)}`;
     this.#aliasCount += 1;
     return index;
   }

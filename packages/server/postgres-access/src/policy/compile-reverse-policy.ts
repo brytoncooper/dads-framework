@@ -25,6 +25,7 @@ type ReverseContext = {
   readonly active: Set<string>;
   readonly deduplicate: boolean;
   readonly subject: SqlReference | undefined;
+  readonly referenced: Set<string> | undefined;
 };
 
 export type ReverseCompileOptions = {
@@ -40,6 +41,8 @@ export type ReverseCompileOptions = {
    * wildcard operand never enumerates the namespace.
    */
   readonly subject?: SqlReference;
+  /** Receives `entity\0relation` of every relation the plan reads from `subject_reachable`. */
+  readonly referenced?: Set<string>;
 };
 
 /** Compiles the set of resource IDs matching one permission expression. */
@@ -60,6 +63,7 @@ export function compileReverseExpressionQuery(
     active,
     deduplicate: options?.deduplicate ?? true,
     subject: options?.subject,
+    referenced: options?.referenced,
   };
   return compileReverseExpression(context, entity, expression);
 }
@@ -82,6 +86,7 @@ export function compileReversePermission(
     active,
     deduplicate: options?.deduplicate ?? true,
     subject: options?.subject,
+    referenced: options?.referenced,
   };
   return compileReversePermissionNode(context, entity, permissionName);
 }
@@ -120,6 +125,7 @@ function compileReverseExpression(
   expression: CompiledPermissionExpression,
 ): string {
   if (expression.kind === "relation") {
+    context.referenced?.add(permissionIdentity(entity, expression.relation));
     const resourceKind = context.builder.value(entity);
     const relation = context.builder.value(expression.relation);
     return `SELECT subject_reachable.resource_id FROM subject_reachable WHERE subject_reachable.resource_kind = ${resourceKind} AND subject_reachable.relation = ${relation}`;

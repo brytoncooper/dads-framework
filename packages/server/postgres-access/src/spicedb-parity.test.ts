@@ -339,7 +339,8 @@ describe("recursive arrows (nested folders & mutual recursion)", () => {
         permission: "view",
       },
     ]);
-    expect(batch.text).toContain("WITH RECURSIVE rec_walk_");
+    expect(batch.text).toMatch(/^WITH RECURSIVE input\(/);
+    expect(batch.text).toContain("point_policy_ok_scc_");
 
     const lookup = compilePostgresLookup(compiled.model, "ns", {
       subject: { type: "user", id: "alice" },

@@ -11,23 +11,15 @@ import {
   SHARED_POLICY_BYTE_THRESHOLD,
 } from "./compile-shared-point-check.js";
 import { compileReversePermission } from "./compile-reverse-policy.js";
-import { analyzePermissionCycles, type PermissionCyclePlan } from "./permission-cycles.js";
-import { shouldUseSharedBatchBranch } from "./batch-branch-strategy.js";
-import { buildSubjectReachabilityScope, collectReferencedRelationsForPermission } from "./expression-sharing.js";
+import { analyzePermissionCycles } from "./permission-cycles.js";
+import { buildSubjectReachabilityScope } from "./expression-sharing.js";
 import {
   compileForwardPermission,
   countRecursiveClauses,
   createForwardContext,
-  type ForwardContext,
   type SqlReference,
 } from "./compile-forward-policy.js";
-import {
-  type LazySqlParam,
-  permissionIdentity,
-  QueryBuilder,
-  splitIdentity,
-  subjectReachability,
-} from "./policy-sql.js";
+import { permissionIdentity, QueryBuilder, splitIdentity, subjectReachability } from "./policy-sql.js";
 
 export type CompiledAuthorizationQuery = PostgresQuery & {
   readonly kind: "check" | "check-many" | "lookup" | "subject-lookup" | "candidate-predicate";
@@ -141,58 +133,31 @@ export function compileCheckManyForIdentities(
 ): CompiledAuthorizationQuery & { readonly canPrepare: boolean } {
   const builder = new QueryBuilder();
   const namespaceSql = builder.lazyValue(namespace);
-  const cycles = analyzePermissionCycles(model);
   const inputRows = `SELECT * FROM unnest(${builder.value(input.ordinals)}::integer[], ${builder.value(input.subjectKinds)}::text[], ${builder.value(input.subjectIds)}::text[], ${builder.value(input.resourceKinds)}::text[], ${builder.value(input.resourceIds)}::text[], ${builder.value(input.permissions)}::text[])`;
-  const sharedIdentities = identities
-    .map(({ identity, subjectTypes }) => {
+  // Every identity shares one resource-first plan. Inline per-row forward
+  // branches multiply their planner cost by the batch size, which pushes even
+  // tiny batches past PostgreSQL's JIT thresholds.
+  const shared = compileSharedBatch(
+    model,
+    analyzePermissionCycles(model),
+    builder,
+    namespaceSql,
+    identities.map(({ identity, subjectTypes }) => {
       const [resourceType, permission] = splitIdentity(identity);
       return { resourceType, permission, subjectTypes };
-    })
-    .filter(({ resourceType, permission }) =>
-      shouldUseSharedBatchBranch(model, cycles, namespace, resourceType, permission),
-    );
-  const shared = compileSharedBatch(model, cycles, builder, namespaceSql, sharedIdentities);
-  const branches = identities.map(
-    ({ identity }) =>
-      shared.decisions.get(JSON.stringify(splitIdentity(identity))) ??
-      compileInlineBatchBranch(model, cycles, builder, namespaceSql, identity),
+    }),
   );
+  const branches = identities.map(({ identity }) => shared.decisions.get(JSON.stringify(splitIdentity(identity))));
   const joinSql = shared.join === "" ? "" : ` ${shared.join}`;
   const text = `WITH${builder.hasRecursive ? " RECURSIVE" : ""} input(ordinal, subject_kind, subject_id, resource_kind, resource_id, permission) AS (${inputRows})${shared.ctes.map((query) => `, ${query}`).join("")} SELECT i.ordinal AS ordinal, CASE ${branches.join(" ")} ELSE false END AS allowed FROM input i${joinSql} ORDER BY i.ordinal`;
   return Object.freeze({
     kind: "check-many",
     text,
     values: builder.values,
-    canPrepare: identities.length <= 4 && Buffer.byteLength(text) <= 8 * 1024,
+    // The statement text depends only on the identities; the executor's
+    // statement-cache byte cap decides whether it is worth preparing.
+    canPrepare: true,
   });
-}
-
-function compileInlineBatchBranch(
-  model: AuthorizationModelDefinition,
-  cycles: PermissionCyclePlan,
-  builder: QueryBuilder,
-  namespaceSql: LazySqlParam,
-  identity: string,
-): string {
-  const [resourceType, permission] = splitIdentity(identity);
-  const context: ForwardContext = {
-    model,
-    cycles,
-    builder,
-    namespace: namespaceSql,
-    subject: {
-      type: "i.subject_kind",
-      id: "i.subject_id",
-      entity: resourceType,
-    },
-    active: new Set(),
-  };
-  const expression = compileForwardPermission(
-    context,
-    { type: "i.resource_kind", id: "i.resource_id", entity: resourceType },
-    permission,
-  );
-  return `WHEN i.resource_kind = ${builder.value(resourceType)} AND i.permission = ${builder.value(permission)} THEN (${expression})`;
 }
 
 /**
@@ -211,6 +176,7 @@ export function compilePostgresLookup(
     id: builder.value(request.subject.id),
     entity: request.subject.type,
   };
+  const referenced = new Set<string>();
   const allowedResourceIds = compileReversePermission(
     model,
     builder,
@@ -218,16 +184,13 @@ export function compilePostgresLookup(
     request.resourceType,
     request.permission,
     new Set(),
-    { subject },
+    { subject, referenced },
   );
   if (Buffer.byteLength(allowedResourceIds) > SHARED_POLICY_BYTE_THRESHOLD) {
     return compileSharedLookup(model, namespace, request);
   }
-  const scope = buildSubjectReachabilityScope(
-    model,
-    collectReferencedRelationsForPermission(model, request.resourceType, request.permission),
-    request.subject.type,
-  );
+  // Only relations that generate rows: operands decided per row never enter the closure.
+  const scope = buildSubjectReachabilityScope(model, referenced, request.subject.type);
   // Keep the recursive work table on the outer side of each indexed hop.
   // Flattening the LATERAL probe can scan the namespace once per iteration.
   return Object.freeze({

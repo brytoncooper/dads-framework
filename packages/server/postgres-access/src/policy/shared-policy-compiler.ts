@@ -19,6 +19,7 @@ import {
   buildTupleThroughAllSql,
   buildTupleThroughSql,
 } from "./shared-policy-through.js";
+import type { PerRowOperands } from "./shared-policy-per-row.js";
 import {
   isPolymorphicRelation,
   type LazySqlParam,
@@ -50,6 +51,8 @@ export class SharedPolicyCompiler {
     private readonly builder: QueryBuilder,
     private readonly namespace: LazySqlParam,
     private readonly subjectEntity: string | undefined,
+    /** When given, `&` and `-` operands other than the generator are decided per generated row. */
+    private readonly perRow?: PerRowOperands,
   ) {}
 
   literal(value: string): string {
@@ -215,6 +218,10 @@ export class SharedPolicyCompiler {
   ): string | null {
     const include = this.#expression(entity, includeExpr);
     if (include === null) return null;
+    if (this.perRow !== undefined) {
+      const body = this.perRow.excludeBody(entity, include, excludeExpr);
+      return body === undefined ? include : this.#pushCte(body);
+    }
     const exclude = this.#expression(entity, excludeExpr);
     if (exclude === null) return include;
     return this.#pushCte(`SELECT * FROM ${include} EXCEPT SELECT * FROM ${exclude}`);
@@ -260,6 +267,11 @@ export class SharedPolicyCompiler {
   }
 
   #allOf(entity: string, expressions: readonly CompiledPermissionExpression[]): string | null {
+    if (this.perRow !== undefined) {
+      const decided = this.perRow.allOf(entity, expressions, (generator) => this.#expression(entity, generator));
+      if (decided === null) return null;
+      return decided.body === undefined ? decided.generated : this.#pushCte(decided.body);
+    }
     const children = new Set<string>();
     for (const child of flattenAssociative("all-of", expressions)) {
       const alias = this.#expression(entity, child);

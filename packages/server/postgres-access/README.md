@@ -274,9 +274,9 @@ namespaces. On a pool, each check checks out one connection, so the wrapper
 knows which connection holds which named statement. Each connection keeps at
 most 128 named statements and 256 KiB of their SQL text. A statement over
 16 KiB always runs unnamed. When a connection is full, the least recently used
-statement is removed with `DEALLOCATE` before the new one is named. Bulk
-checks, lookups, writes, and checks the compiler marks unpreparable also run
-unnamed. PostgreSQL decides when each connection can reuse a generic plan. New
+statement is removed with `DEALLOCATE` before the new one is named. Point
+checks and bulk checks are named; lookups, writes, and checks the compiler
+marks unpreparable run unnamed. PostgreSQL decides when each connection can reuse a generic plan. New
 connections and the first checks on each connection still pay planning costs.
 
 Pass `preparePostgresChecks(pool, { maxStatementBytes, maxStatementsPerConnection, maxBytesPerConnection })`
@@ -311,15 +311,17 @@ match, it denies. If the traversal reaches its bound without deciding, the
 adapter runs the full check unnamed with the remaining query deadline.
 Small ordinary point checks may also use named statements when their policy
 has at most two arrows and four total relation or arrow references.
-Larger point checks, bulk checks, and Drizzle transactions run unnamed.
-A bulk branch with four to 32 linear arrows evaluates the complete
-permission once per distinct subject and joins the results to the original
-request ordinals. Mixed permissions, denials, and duplicate request rows
-keep their order in the same SQL statement.
+Drizzle transactions run unnamed.
 If a point policy expands beyond 64 KiB of forward SQL, the adapter compiles
-a single Boolean query that shares repeated permission expressions and matches
-the requested resource in PostgreSQL. It reads current relationship facts
-under the configured query deadline.
+a resource-first query instead: it starts from the requested resource and
+walks only the relationships that can reach it, sharing repeated permission
+expressions. A bulk check compiles every request in the batch into one such
+plan and joins the results back to the request ordinals, so mixed
+permissions, denials, and duplicate request rows keep their order in one SQL
+statement. Neither form scans the relationship table database-wide for
+`allOf`, `.unless()`, or wildcard branches; each operand is decided only for
+the resources the request names. Both read current relationship facts under
+the configured query deadline.
 
 ### Reuse large lookup results
 

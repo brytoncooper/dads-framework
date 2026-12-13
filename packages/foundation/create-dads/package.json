@@ -1,6 +1,6 @@
 {
   "name": "create-dads",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -20,7 +20,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@dads-framework/toolbox": "0.6.7"
+    "@dads-framework/toolbox": "0.6.8"
   },
   "scripts": {
     "prepublishOnly": "node ../../../scripts/verify-prepublish.mjs",

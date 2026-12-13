@@ -312,16 +312,20 @@ adapter runs the full check unnamed with the remaining query deadline.
 Small ordinary point checks may also use named statements when their policy
 has at most two arrows and four total relation or arrow references.
 Drizzle transactions run unnamed.
-If a point policy expands beyond 64 KiB of forward SQL, the adapter compiles
-a resource-first query instead: it starts from the requested resource and
-walks only the relationships that can reach it, sharing repeated permission
-expressions. A bulk check compiles every request in the batch into one such
-plan and joins the results back to the request ordinals, so mixed
-permissions, denials, and duplicate request rows keep their order in one SQL
-statement. Neither form scans the relationship table database-wide for
-`allOf`, `.unless()`, or wildcard branches; each operand is decided only for
-the resources the request names. Both read current relationship facts under
-the configured query deadline.
+
+For a point check with more than 16 KiB of forward SQL or more than six
+recursive clauses, the adapter starts from the requested resource and shares
+repeated permission expressions. A bulk check uses one statement per batch
+and joins answers back to the input positions, preserving denials, duplicates
+and order.
+
+When that plan exceeds 16 KiB, mixed batches and point checks with wide
+relation unions can use a smaller plan. It collects matching roles once per
+subject and resource, then evaluates each permission after its dependencies.
+This keeps checks in the same database snapshot. Recursive permission arrows,
+`every()` and column-backed models retain the original plan. Recursive group
+membership works in both plans. The configured statement size limit still
+determines whether the executor can prepare the resulting SQL.
 
 ### Reuse large lookup results
 

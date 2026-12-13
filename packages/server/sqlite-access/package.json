@@ -1,6 +1,6 @@
 {
   "name": "@dads-framework/sqlite-access",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "type": "module",
   "engines": {
     "node": ">=22.5"
@@ -20,7 +20,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@dads-framework/access": "0.6.7"
+    "@dads-framework/access": "0.6.8"
   },
   "devDependencies": {
     "vitest": "~4.1.0",

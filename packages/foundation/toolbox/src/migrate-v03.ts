@@ -32,7 +32,8 @@ export type MigrateTargetVersion =
   | "0.6.4"
   | "0.6.5"
   | "0.6.6"
-  | "0.6.7";
+  | "0.6.7"
+  | "0.6.8";
 
 export type MigrateToV03Options = {
   readonly root: string;

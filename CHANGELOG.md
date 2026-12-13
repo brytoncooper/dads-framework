@@ -4,6 +4,12 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.8] - 2026-12-13
+
+### Fixed
+
+- `@dads-framework/postgres-access` now shares relation lookups across wide permission unions and mixed `checkMany()` batches. Smaller SQL statements can reuse prepared plans while preserving the request order and a single database snapshot per batch.
+
 ## [0.6.7] - 2026-12-12
 
 ### Changed

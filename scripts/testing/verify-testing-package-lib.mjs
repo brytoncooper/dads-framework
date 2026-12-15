@@ -1,7 +1,8 @@
 /**
- * Packing phase of the testing package proof: turn the two source packages
- * into tarballs and prove the tarballs carry exactly what a consumer is
- * promised — no source tree, embedded executable, or dependency on Nx.
+ * Packing phase of the testing package proof: turn the facade, its host native
+ * package, and the path-aliases and Nx companions into tarballs and prove each
+ * carries exactly what a consumer is promised — no source tree, no embedded
+ * executable outside the native package, and Nx only inside the Nx adapter.
  *
  * `verify-testing-package.mjs` owns the run; this module owns the packing and
  * the file-shape rules, plus the two small file readers both phases share.
@@ -98,33 +99,29 @@ export function verifyPackedContents(packed, label, manifest, nativePackageName)
   const files = packed.files;
   const forbidden = files.filter((file) => {
     if (/(^|\/)(src|native|target|node_modules)(\/|$)/.test(file)) return true;
-    if (!/(^|\/)nx(\/|$)/i.test(file)) return false;
-    return label !== "facade" || (!file.startsWith("dist/nx/") && file !== "nx/README.md");
+    return label !== "nx" && /(^|\/|-)nx(\/|\.|$)/i.test(file);
   });
   if (forbidden.length > 0)
     throw new Error(`${label} package leaks forbidden source/runtime paths: ${forbidden.join(", ")}.`);
   if (!files.includes("package.json") || !files.includes("README.md")) {
     throw new Error(`${label} package is missing package.json or README.md.`);
   }
-  if (label === "facade") {
-    const requiredFiles = [
-      "bin/dad-test.js",
-      "bin/dad-test-import-nx.js",
-      "bin/dad-test-nx.js",
-      "dist/index.js",
-      "dist/nx/index.js",
-      "dist/nx/index.d.ts",
-      "nx/README.md",
-    ];
-    for (const file of requiredFiles) {
-      if (!files.includes(file)) throw new Error(`Testing package does not contain ${file}.`);
+  const jsPackageFiles = {
+    facade: ["bin/dad-test.js", "dist/index.js", "dist/index.d.ts", "dist/vitest/index.js", "dist/vitest/index.d.ts"],
+    "path-aliases": ["dist/index.js", "dist/index.d.ts"],
+    nx: ["bin/dad-test-import-nx.js", "bin/dad-test-nx.js", "dist/index.js", "dist/index.d.ts"],
+  };
+  const requiredJsFiles = jsPackageFiles[label];
+  if (requiredJsFiles !== undefined) {
+    for (const file of requiredJsFiles) {
+      if (!files.includes(file)) throw new Error(`${manifest.name} package does not contain ${file}.`);
     }
     for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
       if (manifest[field]?.nx !== undefined) {
-        throw new Error(`Testing package declares Nx in ${field}.`);
+        throw new Error(`${manifest.name} package declares Nx in ${field}.`);
       }
     }
-  } else {
+  } else if (label === "native") {
     const expectedBinary = process.platform === "win32" ? "bin/dad-test.exe" : "bin/dad-test";
     const requiredFiles = ["package.json", "README.md", expectedBinary, ...nativeNoticeFiles];
     const allowedFiles = new Set([...requiredFiles, "LICENSE.md"]);
@@ -140,5 +137,7 @@ export function verifyPackedContents(packed, label, manifest, nativePackageName)
     ) {
       throw new Error(`${nativePackageName} package must not declare dependencies.`);
     }
+  } else {
+    throw new Error(`Unknown testing package proof label: ${label}.`);
   }
 }

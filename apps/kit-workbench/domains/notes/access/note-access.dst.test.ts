@@ -8,7 +8,7 @@ import {
   defineSimulation,
   runSimulation,
   type StreamSubscriber,
-} from "@dads-framework/testing/dst";
+} from "@dads-framework/testing-dst";
 import { describe, expect, it } from "vitest";
 import { account, tenantAccess } from "../../../libraries/app-runtime/index.js";
 import { noteIdSchema } from "../contract/wire.js";

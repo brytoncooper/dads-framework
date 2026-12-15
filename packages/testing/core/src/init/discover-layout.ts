@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../parse-guards.js";
 import { detectWorkspace, type DetectedWorkspace, type PackageManager } from "./detect-workspace.js";
+import { withoutGitignoredFiles } from "./gitignored-files.js";
 import { compareText } from "./infer-one-package.js";
 import { stripJsonComments } from "./strip-json-comments.js";
 
@@ -39,7 +40,7 @@ const ignoredWalkDirs = new Set([
 
 export function scanWorkspaceLayout(workspaceRoot: string): WorkspaceLayout {
   const detected = detectWorkspace(workspaceRoot);
-  const nxProjectFiles = collectNamedFiles(workspaceRoot, "", "project.json");
+  const nxProjectFiles = withoutGitignoredFiles(workspaceRoot, collectNamedFiles(workspaceRoot, "", "project.json"));
   if (nxProjectFiles.length > 0) {
     return buildNxLayout(workspaceRoot, detected.packageManager, nxProjectFiles);
   }

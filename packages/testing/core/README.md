@@ -11,10 +11,41 @@ the proof runs out he widens out loud, with a reason and a line number.
 
 ## Try it
 
-Use Node.js 22 or newer and Git. The npm install below is for the public
-release and includes the [matching native runtime](#native-packages). For a
-source checkout, first run the following from its root, then skip the
-`npm install` line in the example.
+Thirty seconds, in any npm, pnpm, or Yarn workspace on Node.js 22 or newer
+with Git:
+
+```sh
+npm install --save-dev @dads-framework/testing
+npx dad-test explain           # zero-config: infers workspace & prints RUN/SKIP with reasons
+npx dad-test run               # runs only what the change requires
+# Optional: run `npx dad-test init --discover` when you want a checked-in dads.testing.json for overrides
+```
+
+`run` ends with three lines you can paste into a pull request:
+
+```text
+Ran 3/12 tasks · Skipped 9 (proven)
+Widening: none (100% proven skips)
+Next: dad-test explain --why <task> · dad-test hotspots · dad-test run --verify-shadow
+```
+
+When a task was widened, the second line names the culprit instead, with
+`path:line:col`, so you know which import to fix. Pass `--weights` with
+recorded `durationMs` per project and the first line adds `Saved ~Xm` for
+the projects it skipped outright; without recorded durations it claims no
+time saved at all.
+
+> **Drop Nx in 2 minutes.** Install `@dads-framework/testing-nx` and run
+> `npx dad-test-nx run --base origin/main --targets test` to plan and run your
+> existing Nx targets in place, with no manifest to write. When you are ready
+> to leave Nx, `npx dad-test-import-nx . --sha "$(git rev-parse HEAD)"`
+> converts a clean, committed Nx workspace's `nx:run-commands` targets into a
+> standalone `dads.testing.json`. The
+> [Nx adapter and import guide](../nx/README.md) covers both.
+
+The npm install is for the public release and includes the
+[matching native runtime](#native-packages). From a source checkout, run the
+following at its root instead of installing:
 
 ```sh
 npm ci
@@ -24,7 +55,50 @@ export DADS_TEST_NATIVE_BINARY="$PWD/target/debug/dad-test"
 export PATH="$PWD/node_modules/.bin:$PATH"
 ```
 
-Run the example in an empty directory.
+## Three commands to trust it
+
+### Why did this run? `dad-test explain --why`
+
+Every decision has a reason you can read, ending in a fix you can apply:
+
+```text
+$ npx dad-test explain --why core:test
+why core:test: RUN (graph-uncertainty-project-fallback, widened=yes)
+  chain: changed packages/core/src/loader.ts:12:4 -> issue nonliteral-dynamic-import -> core:test (widened 1 task)
+  fix: add "packages/core/src/loader.ts": ["packages/core"] to workspace.dynamicImportScopes in dads.testing.json (or run npx dad-test diagnose --fix)
+```
+
+### What widens the most? `dad-test hotspots`
+
+The files and barrel re-exports with the biggest blast radius, before any
+change touches them:
+
+```text
+$ npx dad-test hotspots --limit 1
+hotspots: 1 file (1 barrel) across 6 projects (limit 1, min-projects >= 1)
+  PROJECTS  FILES  IMPORTERS  BARREL  PROJECT  PATH
+         6    214         31  yes     shared   packages/shared/src/index.ts
+```
+
+### Safe to cut over? `dad-test run --verify-shadow`
+
+Prove zero false skips against your existing CI before cutting over. The
+shadow pass re-runs every proven skip uncached, after the real run, and says
+whether any of them would have failed:
+
+```text
+$ npx dad-test run --verify-shadow
+Shadow verify: 9/9 proven skips re-ran clean · 0 escaped · 0 undeclared reads · reduction 75.0%
+Verdict: zero false skips — safe to cut over.
+```
+
+Add `--fail-on-shadow-escape` to make an escape fail the build.
+
+## Full example
+
+This example writes a two-project manifest by hand, so you can see what
+`init --discover` would otherwise generate. Run it in an empty directory; from
+a source checkout, skip its `npm install` line.
 
 ```sh
 npm init -y
@@ -129,7 +203,13 @@ files, catch-all `*` edits, or any change outside `compilerOptions.paths`.
 `dad-test run` selects the same way and then executes the selected tasks as a
 dependency-aware DAG, four workers at a time by default; `--jobs` sets a
 different positive limit. Independent tasks keep going after another task
-fails; dependents of a failed or blocked prerequisite are blocked. Passing `--stream` (enabled automatically in non-`--json` human mode, which
+fails; dependents of a failed or blocked prerequisite are blocked. Without `--json`,
+`run` ends with the three-line summary shown under [Try it](#try-it): ran and
+proven-skipped counts (plus cached, failed, and blocked when nonzero), the top
+widening issue with its `path:line:col`, and the next commands to reach for.
+The summary adds `Saved ~Xm` only when `--weights` is a nested file with
+recorded `durationMs`, and only for projects whose every task was skipped;
+flat weights are relative shard weights, never durations. Passing `--stream` (enabled automatically in non-`--json` human mode, which
 streams live `START` / `CACHED` / `PASS` / `FAIL` lines plus failing output to
 `stderr` and prints a concise summary instead of a raw JSON dump) streams live
 task progress to `stderr` while keeping `stdout` clean for the JSON envelope. By default every selected task executes
@@ -156,7 +236,8 @@ never caches its receipt, and lists every missing path with its callsite and
 remediation in one run. Passing `--verify-shadow` executes every task skipped as
 `skip-proven-unaffected` in a fresh uncached shadow pass and emits a structured
 trust receipt (`skipped`, `verifiedSkipped`, `escapedFailures`,
-`undeclaredReads`, `reductionRatio`); add `--fail-on-shadow-escape` to exit
+`undeclaredReads`, `reductionRatio`), printed without `--json` as a counts
+line and a cut-over verdict; add `--fail-on-shadow-escape` to exit
 non-zero if any skipped task fails.
 
 `dad-test audit` executes test tasks with the runtime file-read guard in
@@ -239,8 +320,8 @@ disk), `--json`, and optional CI ratchet flags `--max-workspace-uncertainties <n
 and `--max-unowned-files <n>` (exiting `1` with offending file/line/remediation
 details when exceeded). In an Nx
 workspace without a `dads.testing.json`, `dad-test diagnose` detects `nx.json`
-and runs directly through the live Nx adapter (equivalent to `dad-test-nx
-diagnose`). It prints a read-only coupling and precision X-ray: summary totals
+and refuses, pointing at `dad-test-nx diagnose` from
+`@dads-framework/testing-nx`. It prints a read-only coupling and precision X-ray: summary totals
 (modules, projects, tasks, test files, uncertainties, and effective-today vs.
 potential leaf skip percentages), every workspace-wide uncertainty uncapped
 (`workspaceUncertainties`), ranked widening culprits (`path:line:col
@@ -266,8 +347,8 @@ project count.
 `dad-test init` refuses Nx workspaces and writes an unsuccessful coverage report
 instead of treating a few root scripts as the repository's entire task inventory.
 Use `dad-test-nx diagnose`, `dad-test-nx plan`, and `dad-test-nx run` for those
-repositories. The [Nx adapter and import guide](nx/README.md) covers both CLIs
-and the `@dads-framework/testing/nx` API.
+repositories. The [Nx adapter and import guide](../nx/README.md) covers both CLIs
+and the `@dads-framework/testing-nx` API.
 
 `dad-test init` writes `dads.testing.json` at the workspace root, taking
 `--discover` (generates a compact declarative `workspace.discover` manifest for
@@ -369,7 +450,7 @@ the repository, and `workspace.boundaries` (`depConstraints` with `sourceTag`,
 and `allowedExternalImports`; `allow`; `allowCircularSelfDependency`;
 `enforceBuildableLibDependency`; `checkNestedImports`;
 `banTransitiveDependencies`; `ignorePaths`; and `excludeProjects`) for native
-`dad-test check-boundaries` enforcement mirroring `@dads-framework/testing/eslint`,
+`dad-test check-boundaries` enforcement mirroring `@dads-framework/testing-eslint`,
 and `workspace.enforceDeclaredReads` (`boolean`, default `false`) to enable
 runtime workspace file-read enforcement by default (overridable per invocation
 with `--no-enforce-declared-reads`).
@@ -516,30 +597,39 @@ a binary was available, otherwise `structural`, or `none`.
 
 The package also exposes `planTesting(request)`, `runTesting(request)`,
 `diagnoseTesting(request)`, `doctorTesting(request)`, `expandTestingManifest(request)`,
-`nativePackageNameForPlatform()`, and `resolveNativeTestingBinary()`. Each
-operation makes one JSON request to the native `dad-test` process. Companion
-subpath exports cover standalone Nx-free workflows:
+`nativePackageNameForPlatform()`, `resolveNativeTestingBinary()`, and the
+`defaultTestingManifestFileName` constant (`dads.testing.json`). Each
+operation makes one JSON request to the native `dad-test` process and accepts
+either `manifestPath` (an on-disk manifest) or an inline `manifest` object
+(used by zero-config CLI mode so nothing is written to disk; combining both is
+refused). One
+subpath export ships with the CLI because `dad-test` narrowing depends on it:
 
-- `@dads-framework/testing/dst`: deterministic simulation testing (seeded PRNG,
-  simulated `Clock`, UUIDv7, shrinking invariant runner, and fault-injecting
-  adapters — see the [DST guide](dst/README.md)).
-- `@dads-framework/testing/esbuild`: standalone Node.js `esbuild` runner
+- `@dads-framework/testing/vitest`: `dadsTsconfigPaths()` Vite/Vitest plugin and `dadsVitestTier()` (`DADS_DEFAULT_INTEGRATION_PATTERNS`, `DADS_TEST_EXPLICIT_FILES_ENV`) so Vitest honors `DADS_TEST_EXPLICIT_FILES=1` on narrowed runs and shares one canonical unit/integration tier split with `dad-test`.
+
+Companion workflows are separate packages, installed only when you need them:
+
+- [`@dads-framework/testing-nx`](../nx/README.md): live Nx adapter,
+  `dad-test-nx plan|run|diagnose|eject`, and `dad-test-import-nx`.
+- [`@dads-framework/testing-dst`](../dst/README.md): deterministic simulation
+  testing (seeded PRNG, simulated `Clock`, UUIDv7, shrinking invariant runner,
+  and fault-injecting adapters).
+- [`@dads-framework/testing-esbuild`](../esbuild/README.md): standalone Node.js `esbuild` runner
   (`bundleNodeApp`), metafile runtime-dependency collector
   (`collectRuntimeDependencies`), lockfileVersion-3 pruner for Docker
   (`buildPrunedManifests`), and post-build `runBundleSafetyChecks`.
-- `@dads-framework/testing/eslint`: drop-in zero-Nx ESLint flat-config plugin
+- [`@dads-framework/testing-eslint`](../eslint/README.md): drop-in zero-Nx ESLint flat-config plugin
   (`enforceModuleBoundariesPlugin`, `createEnforceModuleBoundariesRule`,
   `loadWorkspaceBoundaryIndex`) enforcing cross-project relative import bans,
   tag `depConstraints`, `bannedExternalImports`, `banTransitiveDependencies`,
   `enforceBuildableLibDependency`, and project dependency cycles.
-- `@dads-framework/testing/vitest`: `dadsTsconfigPaths()` Vite/Vitest plugin and `dadsVitestTier()` (`DADS_DEFAULT_INTEGRATION_PATTERNS`, `DADS_TEST_EXPLICIT_FILES_ENV`) so Vitest honors `DADS_TEST_EXPLICIT_FILES=1` on narrowed runs and shares one canonical unit/integration tier split with `dad-test`.
-- `@dads-framework/testing/nx`: live Nx adapter and `dad-test-nx eject`
-  (see the [Nx guide](nx/README.md)).
+- [`@dads-framework/path-aliases`](../path-aliases/README.md): the tsconfig
+  alias resolver behind `dadsTsconfigPaths()`, installed with this package.
 
 ## Native packages
 
 The public npm release ships platform executables as separate optional packages
-for macOS arm64/x64, Linux glibc arm64/x64, and Windows x64. npm selects the
+for macOS arm64/x64, Linux glibc/musl arm64/x64, and Windows x64. npm selects the
 dependency matching the host platform and architecture, and the facade uses its
 executable. Lightweight CI planning jobs that run before `npm ci` can fetch
 only the ~15 MB platform binary directly from npm without installing

@@ -23,14 +23,17 @@
     {
       "name": "@dads-framework/testing",
       "root": "packages/testing/core",
-      "responsibility": "Bootstraps, plans, runs, and explains declared verification tasks through a native JSON boundary. Its Nx adapter imports recipes and adapts live targets.",
+      "responsibility": "Bootstraps, plans, runs, and explains declared verification tasks through a native JSON boundary, and narrows Vitest runs to planned files.",
       "kind": "core",
       "published": true,
       "allowedDependencies": [
+        "@dads-framework/path-aliases",
         "@dads-framework/testing-native-darwin-arm64",
         "@dads-framework/testing-native-darwin-x64",
         "@dads-framework/testing-native-linux-arm64-gnu",
+        "@dads-framework/testing-native-linux-arm64-musl",
         "@dads-framework/testing-native-linux-x64-gnu",
+        "@dads-framework/testing-native-linux-x64-musl",
         "@dads-framework/testing-native-win32-x64",
         "vite"
       ],
@@ -38,6 +41,56 @@
         "npm test -w @dads-framework/testing",
         "node scripts/testing/verify-testing-package.mjs --build-host"
       ],
+      "skills": ["dads-orient"]
+    },
+    {
+      "name": "@dads-framework/path-aliases",
+      "root": "packages/testing/path-aliases",
+      "responsibility": "Resolves TypeScript path aliases through tsconfig extends chains over a pluggable file system, with a shared conformance suite for resolver adapters.",
+      "kind": "core",
+      "published": true,
+      "allowedDependencies": [],
+      "verification": ["npm test -w @dads-framework/path-aliases"],
+      "skills": ["dads-orient"]
+    },
+    {
+      "name": "@dads-framework/testing-dst",
+      "root": "packages/testing/dst",
+      "responsibility": "Runs seeded deterministic simulations with shrinking and fault-injecting delivery, transaction, token, and stream adapters.",
+      "kind": "core",
+      "published": true,
+      "allowedDependencies": [],
+      "verification": ["npm test -w @dads-framework/testing-dst"],
+      "skills": ["dads-orient"]
+    },
+    {
+      "name": "@dads-framework/testing-esbuild",
+      "root": "packages/testing/esbuild",
+      "responsibility": "Bundles Node.js apps through a caller-supplied esbuild, prunes package manifests and lockfiles to the bundle's runtime dependencies, and checks bundle safety.",
+      "kind": "core",
+      "published": true,
+      "allowedDependencies": [],
+      "verification": ["npm test -w @dads-framework/testing-esbuild"],
+      "skills": ["dads-orient"]
+    },
+    {
+      "name": "@dads-framework/testing-eslint",
+      "root": "packages/testing/eslint",
+      "responsibility": "Enforces workspace module-boundary constraints as a zero-Nx ESLint flat-config plugin.",
+      "kind": "core",
+      "published": true,
+      "allowedDependencies": [],
+      "verification": ["npm test -w @dads-framework/testing-eslint"],
+      "skills": ["dads-orient"]
+    },
+    {
+      "name": "@dads-framework/testing-nx",
+      "root": "packages/testing/nx",
+      "responsibility": "Adapts live Nx workspaces to dad-test planning, runs, and diagnosis, imports Nx recipes, and ejects Nx targets into standalone commands.",
+      "kind": "adapter",
+      "published": true,
+      "allowedDependencies": ["@dads-framework/testing"],
+      "verification": ["npm test -w @dads-framework/testing-nx"],
       "skills": ["dads-orient"]
     },
     {
@@ -122,6 +175,18 @@
       "skills": ["dads-orient"]
     },
     {
+      "name": "@dads-framework/testing-native-linux-arm64-musl",
+      "root": "packages/testing/native/linux-arm64-musl",
+      "responsibility": "Distributes the Linux arm64 musl dad-test executable.",
+      "kind": "artifact",
+      "published": false,
+      "allowedDependencies": [],
+      "verification": [
+        "node scripts/testing/verify-testing-native-packages.mjs --metadata-only --package-dir packages/testing/native/linux-arm64-musl"
+      ],
+      "skills": ["dads-orient"]
+    },
+    {
       "name": "@dads-framework/testing-native-linux-x64-gnu",
       "root": "packages/testing/native/linux-x64-gnu",
       "responsibility": "Distributes the Linux x64 glibc dad-test executable.",
@@ -130,6 +195,18 @@
       "allowedDependencies": [],
       "verification": [
         "node scripts/testing/verify-testing-native-packages.mjs --metadata-only --package-dir packages/testing/native/linux-x64-gnu"
+      ],
+      "skills": ["dads-orient"]
+    },
+    {
+      "name": "@dads-framework/testing-native-linux-x64-musl",
+      "root": "packages/testing/native/linux-x64-musl",
+      "responsibility": "Distributes the Linux x64 musl dad-test executable.",
+      "kind": "artifact",
+      "published": false,
+      "allowedDependencies": [],
+      "verification": [
+        "node scripts/testing/verify-testing-native-packages.mjs --metadata-only --package-dir packages/testing/native/linux-x64-musl"
       ],
       "skills": ["dads-orient"]
     },

@@ -13,7 +13,9 @@ use crate::git_state::git_dir;
 use crate::receipt_cache::{FileDigestEntry, RunMemoCache};
 use crate::receipt_inputs::collect_receipt_input_files;
 use crate::remote_receipts::RemoteReceiptClient;
-use dads_testing_core::{TaskOutput, TaskReceiptEntry, TaskReceiptRequest, TaskReceiptStore};
+use dads_testing_core::{
+    ManifestIdentity, TaskOutput, TaskReceiptEntry, TaskReceiptRequest, TaskReceiptStore,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -163,8 +165,13 @@ impl TaskReceiptStore for FileReceiptStore {
         for impact_path in request.impact_paths {
             hash_field(&mut hasher, "impact_path", impact_path.as_bytes());
         }
-        let manifest_bytes = self.memo.manifest_bytes(request.manifest_path)?;
-        hash_field(&mut hasher, "manifest", &manifest_bytes);
+        match request.manifest {
+            ManifestIdentity::File(path) => {
+                let manifest_bytes = self.memo.manifest_bytes(path)?;
+                hash_field(&mut hasher, "manifest", &manifest_bytes);
+            }
+            ManifestIdentity::Inline(bytes) => hash_field(&mut hasher, "manifest", bytes),
+        }
 
         let collected = collect_receipt_input_files(request, &self.memo)?;
         for missing in collected.missing_extra_files {

@@ -7,7 +7,7 @@ import {
   type TestingHotspotsResult,
 } from "./hotspots-types.js";
 import { resolveNativeTestingBinary } from "./native-platform.js";
-import { parseTestingManifest, type TestingManifest } from "./testing-manifest.js";
+import { parseTestingManifest, serializeTestingManifest, type TestingManifest } from "./testing-manifest.js";
 
 export type {
   TestingHotspotFile,
@@ -58,6 +58,7 @@ type NativeRequest = {
   readonly operation: NativeOperation;
   readonly workspaceRoot: string;
   readonly manifestPath?: string;
+  readonly manifest?: unknown;
   readonly base?: string;
   readonly head?: string;
   readonly all: boolean;
@@ -182,12 +183,22 @@ function toNativeRequest(
 function optionalNativeScopeFields(request: TestingOperationRequest): Partial<NativeRequest> {
   return {
     ...(request.manifestPath === undefined ? {} : { manifestPath: request.manifestPath }),
+    ...(request.manifest === undefined ? {} : { manifest: canonicalManifestDocument(request.manifest) }),
     ...(request.base === undefined ? {} : { base: request.base }),
     ...(request.head === undefined ? {} : { head: request.head }),
     ...(request.only === true ? { only: true } : {}),
     ...(request.taskKinds === undefined || request.taskKinds.length === 0 ? {} : { taskKinds: request.taskKinds }),
     ...(request.shard === undefined ? {} : { shard: request.shard }),
   };
+}
+
+/**
+ * The inline manifest travels in its canonical serialized form, the same
+ * document `dad-test init` would write, so its receipt identity is stable.
+ */
+function canonicalManifestDocument(manifest: TestingManifest): unknown {
+  const document: unknown = JSON.parse(serializeTestingManifest(manifest));
+  return document;
 }
 
 function optionalNativeFilterFields(request: TestingOperationRequest): Partial<NativeRequest> {

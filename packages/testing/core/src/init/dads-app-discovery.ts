@@ -1,11 +1,11 @@
 import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
-import { normalizeRoot } from "../nx/nx-workspace-reader.js";
 import { isRecord, isUnknownArray } from "../parse-guards.js";
 import type { TestingManifestProject } from "../testing-manifest.js";
 import { compareText } from "./infer-one-package.js";
 import type { InitInference } from "./infer-testing-manifest.js";
 import type { ProjectIdAssignment } from "./project-ids.js";
+import { normalizeWorkspacePath } from "./workspace-relative-path.js";
 
 /**
  * File-system discovery for single-package Dads applications: reads package
@@ -125,7 +125,7 @@ function parseDeclaredPackage(
   const name = entry["name"];
   const rawRoot = entry["root"];
   if (typeof name !== "string" || typeof rawRoot !== "string") return undefined;
-  const root = normalizeRoot(rawRoot.replaceAll("\\", "/").replace(/\/+$/, ""));
+  const root = normalizeWorkspacePath(rawRoot.replaceAll("\\", "/").replace(/\/+$/, ""));
   if (root === "." || seenRoots.has(root) || !existsSync(join(workspaceRoot, root))) return undefined;
   seenRoots.add(root);
   const kind = typeof entry["kind"] === "string" ? entry["kind"] : "core";

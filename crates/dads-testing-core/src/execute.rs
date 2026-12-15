@@ -8,17 +8,19 @@ use crate::doctor::build_doctor;
 use crate::graph::DependencyGraph;
 use crate::hotspots::build_hotspots;
 use crate::manifest::{DEFAULT_MANIFEST_PATH, TestingManifest, load_manifest, validate_manifest};
+use crate::manifest_source::{load_declared_manifest, request_declares_manifest};
 use crate::plan::{PlanFilters, build_plan};
 use crate::plan_file::{load_plan_file, plan_file_missing_read_guard_allowlists};
 use crate::protocol::{
     NativeRequest, NativeResponse, Operation, OperationResult, PROTOCOL_SCHEMA_VERSION, PlanCounts,
     PlanResult, ReadGuardMode, ResolvedScope,
 };
-use crate::receipts::TaskReceiptStore;
-use crate::scheduler;
+use crate::receipts::{ManifestIdentity, TaskReceiptStore};
+use crate::request_validate::validate_request;
+use crate::scheduler::{self, LocalProcessExecutor, TaskExecutor};
 use crate::scope::{absolute_existing_directory, resolve_existing_inside, resolve_scope};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -59,7 +61,20 @@ pub fn execute_request_with_graph_and_receipts(
     graph: Option<DependencyGraph>,
     receipts: Option<&dyn TaskReceiptStore>,
 ) -> NativeResponse {
-    match execute(request, graph.as_ref(), receipts) {
+    execute_request_with_executor(request, graph, receipts, &LocalProcessExecutor)
+}
+
+/// Executes a protocol-v1 request exactly like `execute_request_with_graph_and_receipts`, but runs
+/// each scheduled work unit through `executor` instead of local child processes. Planning, DAG
+/// scheduling, batching, receipt lookups, and receipt recording are unchanged: an executor only
+/// decides how a dispatched unit's command runs.
+pub fn execute_request_with_executor(
+    request: NativeRequest,
+    graph: Option<DependencyGraph>,
+    receipts: Option<&dyn TaskReceiptStore>,
+    executor: &dyn TaskExecutor,
+) -> NativeResponse {
+    match execute(request, graph.as_ref(), receipts, executor) {
         Ok(result) => NativeResponse::success(result),
         Err(error) => NativeResponse::failure(error.to_string()),
     }
@@ -169,70 +184,17 @@ pub fn expanded_manifest_bytes(
     serde_json::to_vec(&expanded).ok()
 }
 
-fn validate_request(request: &NativeRequest) -> Result<(), TestingError> {
-    if request.schema_version != PROTOCOL_SCHEMA_VERSION {
-        return Err(message(format!(
-            "Unsupported request schemaVersion {}. Expected 1.",
-            request.schema_version
-        )));
-    }
-    if request.head.is_some() && request.base.is_none() {
-        return Err(TestingError::HeadWithoutBase);
-    }
-    if request.all && (request.base.is_some() || request.head.is_some()) {
-        return Err(message("--all cannot be combined with --base or --head."));
-    }
-    if request.all && !request.task_ids.is_empty() {
-        return Err(message(
-            "--all cannot be combined with --task. Use --only --task <id> to run only the requested tasks and their prerequisites.",
-        ));
-    }
-    if request.only {
-        if request.all || request.base.is_some() || request.head.is_some() {
-            return Err(message(
-                "--only cannot be combined with --all, --base, or --head.",
-            ));
-        }
-        if request.task_ids.is_empty()
-            && request.projects.is_empty()
-            && request.targets.is_empty()
-            && request.task_kinds.is_empty()
-        {
-            return Err(message(
-                "--only requires at least one --task, --project, --target, or --kind selector.",
-            ));
-        }
-    }
-    if request.plan_file.is_some() {
-        if request.operation != Operation::Run {
-            return Err(message(
-                "--plan-file is only supported for the run operation.",
-            ));
-        }
-        if request.all
-            || request.only
-            || request.base.is_some()
-            || request.head.is_some()
-            || !request.task_ids.is_empty()
-        {
-            return Err(message(
-                "--plan-file cannot be combined with --all, --only, --base, --head, or --task.",
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn execute(
     request: NativeRequest,
     graph: Option<&DependencyGraph>,
     receipts: Option<&dyn TaskReceiptStore>,
+    executor: &dyn TaskExecutor,
 ) -> Result<OperationResult, TestingError> {
     validate_request(&request)?;
     if request.operation == Operation::CheckBoundaries {
         return execute_check_boundaries(&request, graph);
     }
-    let (workspace_root, manifest_file, manifest) = load_declared_manifest(&request)?;
+    let (workspace_root, manifest_origin, manifest) = load_declared_manifest(&request)?;
     validate_manifest(&manifest, &workspace_root)?;
     match request.operation {
         Operation::ExpandManifest => {
@@ -262,10 +224,11 @@ fn execute(
         Operation::Plan | Operation::Run => execute_plan_or_run(
             request,
             &workspace_root,
-            &manifest_file,
+            manifest_origin.identity(),
             &manifest,
             graph,
             receipts,
+            executor,
         ),
     }
 }
@@ -273,10 +236,11 @@ fn execute(
 fn execute_plan_or_run(
     request: NativeRequest,
     workspace_root: &Path,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     manifest: &TestingManifest,
     graph: Option<&DependencyGraph>,
     receipts: Option<&dyn TaskReceiptStore>,
+    executor: &dyn TaskExecutor,
 ) -> Result<OperationResult, TestingError> {
     let effective_enforce = !request.no_enforce_declared_reads
         && (request.enforce_declared_reads || manifest.workspace.enforce_declared_reads);
@@ -314,7 +278,7 @@ fn execute_plan_or_run(
         let run = scheduler::run_plan(
             manifest,
             workspace_root,
-            manifest_file,
+            manifest_identity,
             &plan,
             scheduler::RunOptions {
                 jobs: request.jobs,
@@ -325,6 +289,7 @@ fn execute_plan_or_run(
                 read_guard_hook_path: request.read_guard_hook_path.as_deref(),
                 workspace_root_raw: Path::new(&request.workspace_root),
                 audit_per_file: request.audit_per_file,
+                executor,
             },
         )?;
         let mut result = result_for("run", plan);
@@ -404,7 +369,7 @@ fn load_optional_manifest_for_boundaries(
     request: &NativeRequest,
     workspace_root: &Path,
 ) -> Result<Option<TestingManifest>, TestingError> {
-    if request.manifest_path.is_some() || workspace_root.join(DEFAULT_MANIFEST_PATH).is_file() {
+    if request_declares_manifest(request, workspace_root) {
         let (_, _, manifest) = load_declared_manifest(request)?;
         validate_manifest(&manifest, workspace_root)?;
         return Ok(Some(manifest));
@@ -432,19 +397,4 @@ fn empty_plan_for(kind: &str) -> PlanResult {
         shard: None,
         workspace_fingerprint: None,
     }
-}
-
-/// The workspace root a request names, the manifest file path, and the expanded manifest it declares.
-fn load_declared_manifest(
-    request: &NativeRequest,
-) -> Result<(PathBuf, PathBuf, TestingManifest), TestingError> {
-    let workspace_root = absolute_existing_directory(&request.workspace_root, "workspaceRoot")?;
-    let manifest_path = request
-        .manifest_path
-        .as_deref()
-        .unwrap_or(DEFAULT_MANIFEST_PATH);
-    let manifest_file =
-        resolve_existing_inside(&workspace_root, Path::new(manifest_path), "manifestPath")?;
-    let manifest = expand_manifest(load_manifest(&manifest_file)?, &workspace_root)?;
-    Ok((workspace_root, manifest_file, manifest))
 }

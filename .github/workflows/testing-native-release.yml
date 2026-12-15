@@ -22,14 +22,23 @@ jobs:
           cache: npm
       - name: Install JavaScript tooling
         run: npm ci --ignore-scripts
-      - name: Build facade
-        run: npm run build --workspace @dads-framework/testing
+      - name: Build facade and companions
+        run: >-
+          npm run build
+          --workspace @dads-framework/testing
+          --workspace @dads-framework/path-aliases
+          --workspace @dads-framework/testing-dst
+          --workspace @dads-framework/testing-esbuild
+          --workspace @dads-framework/testing-eslint
+          --workspace @dads-framework/testing-nx
       - name: Prepare MIT notices
         run: node scripts/release/sync-package-licenses.mjs
-      - name: Pack facade
+      - name: Pack facade and companions
         run: |
           mkdir -p testing-facade
-          npm pack ./packages/testing/core --pack-destination testing-facade >/dev/null
+          for directory in core path-aliases dst esbuild eslint nx; do
+            npm pack "./packages/testing/$directory" --pack-destination testing-facade >/dev/null
+          done
       - name: Upload built facade tarball
         uses: actions/upload-artifact@v4
         with:
@@ -57,9 +66,17 @@ jobs:
           - package: packages/testing/native/linux-arm64-gnu
             runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
+          - package: packages/testing/native/linux-arm64-musl
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-musl
+            libc: musl
           - package: packages/testing/native/linux-x64-gnu
             runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+          - package: packages/testing/native/linux-x64-musl
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            libc: musl
           - package: packages/testing/native/win32-x64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
@@ -83,6 +100,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: testing-native-release-${{ matrix.target }}
+      - name: Install musl C toolchain
+        if: matrix.libc == 'musl'
+        env:
+          DADS_NATIVE_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+          musl-gcc --version
+          # ring compiles C and assembly through the cc crate; point it at the
+          # musl wrapper for this runner's native musl target.
+          echo "CC_${DADS_NATIVE_TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
       - name: Build platform native package
         run: node scripts/testing/build-testing-native-package.mjs --target "${{ matrix.target }}" --package-dir "${{ matrix.package }}"
       - name: Verify native package metadata and artifact
@@ -93,40 +122,36 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: dads-testing-facade-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/testing-packages
+          path: ${{ runner.temp }}/testing-javascript
       - name: Pack matching native package
         run: |
           runner_temp="$RUNNER_TEMP"
           if [[ "$RUNNER_OS" == Windows ]]; then runner_temp="$(cygpath -u "$runner_temp")"; fi
           mkdir -p "$runner_temp/testing-packages"
+          facade_version=$(node -p 'require("./packages/testing/core/package.json").version')
+          cp "$runner_temp/testing-javascript/dads-framework-testing-$facade_version.tgz" "$runner_temp/testing-packages/"
           npm pack "./${{ matrix.package }}" --pack-destination "$runner_temp/testing-packages" >/dev/null
       - name: Smoke clean consumer
+        if: matrix.libc != 'musl'
         run: |
           set -euo pipefail
           facade_version=$(node -p 'require("./packages/testing/core/package.json").version')
           runner_temp="$RUNNER_TEMP"
           if [[ "$RUNNER_OS" == Windows ]]; then runner_temp="$(cygpath -u "$runner_temp")"; fi
-          consumer="$runner_temp/testing-consumer"
-          mkdir -p "$consumer"
-          cd "$consumer"
-          git init --quiet
-          npm init --yes >/dev/null
-          native_tar=(../testing-packages/dads-framework-testing-native-*.tgz)
-          facade_tar="../testing-packages/dads-framework-testing-$facade_version.tgz"
-          test "${#native_tar[@]}" -eq 1
-          test -f "${native_tar[0]}" && test -f "$facade_tar"
-          npm install --no-save --omit=optional --no-audit --no-fund "${native_tar[0]}" "$facade_tar" >/dev/null
-          node --input-type=module -e 'import { writeFileSync } from "node:fs"; writeFileSync("dads.testing.json", JSON.stringify({schemaVersion:1,workspace:{root:".",fullFallback:{taskIds:["consumer:test"]}},projects:[{id:"consumer",root:".",fallbackDependencies:[]}],tasks:[{id:"consumer:test",project:"consumer",kind:"test",execution:{executable:"node",args:["--version"],cwd:"."},dependsOn:[],impact:{mode:"always"}}]})); const { planTesting } = await import("@dads-framework/testing"); const plan = await planTesting({workspaceRoot:process.cwd(), all:true}); if (plan.tasks[0]?.id !== "consumer:test") throw new Error("dad-test clean-consumer smoke returned the wrong plan");'
-          node node_modules/@dads-framework/testing/bin/dad-test.js explain --all --json > explain.json
-          node -e 'const r = JSON.parse(require("node:fs").readFileSync("explain.json", "utf8")); if (r.ok !== true || r.result.tasks[0]?.id !== "consumer:test" || r.result.summary.selected !== 1) throw new Error("dad-test explain smoke failed: " + JSON.stringify(r).slice(0, 500));'
-          node node_modules/@dads-framework/testing/bin/dad-test.js plan --all --report report.json --json > plan.json
-          test -f report.json
-          node -e 'const r = JSON.parse(require("node:fs").readFileSync("plan.json", "utf8")); if (r.ok !== true || r.result.report.projectClosure.closureTaskCount !== 1) throw new Error("dad-test plan --report smoke failed: " + JSON.stringify(r).slice(0, 500));'
-          mkdir -p packages/lib
-          echo '{"name":"lib","private":true,"scripts":{"test":"node --version"}}' > packages/lib/package.json
-          node -e 'const fs = require("node:fs"); const manifest = JSON.parse(fs.readFileSync("package.json", "utf8")); manifest.workspaces = ["packages/*"]; fs.writeFileSync("package.json", JSON.stringify(manifest, null, 2) + "\n");'
-          node node_modules/@dads-framework/testing/bin/dad-test.js init --force --json > init.json
-          node -e 'const r = JSON.parse(require("node:fs").readFileSync("init.json", "utf8")); if (r.ok !== true || !r.result.manifest.tasks.some((task) => task.id === "lib:test") || r.result.report.validation.method !== "native") throw new Error("dad-test init smoke failed: " + JSON.stringify(r).slice(0, 500));'
+          bash scripts/testing/smoke-testing-consumer.sh ../testing-packages "$runner_temp/testing-consumer" "$facade_version" "../testing-javascript/dads-framework-path-aliases-$facade_version.tgz"
+      - name: Smoke clean consumer on Alpine Linux (musl)
+        if: matrix.libc == 'musl'
+        run: |
+          set -euo pipefail
+          facade_version=$(node -p 'require("./packages/testing/core/package.json").version')
+          node_version=$(node -p 'process.versions.node')
+          docker run --rm \
+            --env FACADE_VERSION="$facade_version" \
+            --volume "$RUNNER_TEMP/testing-packages:/testing-packages:ro" \
+            --volume "$RUNNER_TEMP/testing-javascript:/testing-javascript:ro" \
+            --volume "$GITHUB_WORKSPACE/scripts/testing/smoke-testing-consumer.sh:/smoke-testing-consumer.sh:ro" \
+            "node:${node_version}-alpine" \
+            sh -euc 'test -e /lib/ld-musl-*.so.1; apk add --no-cache git >/dev/null; sh /smoke-testing-consumer.sh /testing-packages /tmp/testing-consumer "$FACADE_VERSION" "/testing-javascript/dads-framework-path-aliases-$FACADE_VERSION.tgz"'
       - name: Record artifact digests and build identity
         env:
           DADS_NATIVE_TARGET: ${{ matrix.target }}

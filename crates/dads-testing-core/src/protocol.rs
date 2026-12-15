@@ -39,6 +39,10 @@ pub struct NativeRequest {
     pub workspace_root: String,
     #[serde(default)]
     pub manifest_path: Option<String>,
+    /// An inline canonical manifest synthesized by the host (zero-config mode) when no
+    /// `dads.testing.json` exists on disk. Mutually exclusive with `manifestPath`.
+    #[serde(default)]
+    pub manifest: Option<serde_json::Value>,
     #[serde(default)]
     pub base: Option<String>,
     #[serde(default)]
@@ -96,6 +100,7 @@ impl Default for NativeRequest {
             operation: Operation::Plan,
             workspace_root: String::new(),
             manifest_path: None,
+            manifest: None,
             base: None,
             head: None,
             all: false,

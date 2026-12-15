@@ -101,7 +101,7 @@ fn the_scheduler_refuses_a_zero_job_limit() {
     let refusal = crate::scheduler::run_plan(
         &manifest,
         &repository,
-        &manifest_file,
+        crate::receipts::ManifestIdentity::File(&manifest_file),
         &plan,
         crate::scheduler::RunOptions {
             jobs: Some(0),
@@ -112,6 +112,7 @@ fn the_scheduler_refuses_a_zero_job_limit() {
             read_guard_hook_path: None,
             workspace_root_raw: &repository,
             audit_per_file: false,
+            executor: &crate::scheduler::LocalProcessExecutor,
         },
     )
     .expect_err("a zero job limit must be refused");
@@ -121,7 +122,7 @@ fn the_scheduler_refuses_a_zero_job_limit() {
         crate::scheduler::run_plan(
             &manifest,
             &repository,
-            &manifest_file,
+            crate::receipts::ManifestIdentity::File(&manifest_file),
             &plan,
             crate::scheduler::RunOptions {
                 jobs: Some(1),
@@ -132,6 +133,7 @@ fn the_scheduler_refuses_a_zero_job_limit() {
                 read_guard_hook_path: None,
                 workspace_root_raw: &repository,
                 audit_per_file: false,
+                executor: &crate::scheduler::LocalProcessExecutor,
             },
         )
         .is_ok()

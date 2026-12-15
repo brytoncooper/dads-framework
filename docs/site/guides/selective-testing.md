@@ -7,7 +7,7 @@
 Dads is built on one rule: **enforce clean boundaries and prove every claim instead of guessing**.
 
 - **Inside a Dads app:** Because Dads already isolates features into `domains/*`, separates `pure/` logic from `server/` adapters, and tracks PostgreSQL migrations per domain, `dad-test init` wires per-domain projects, Vitest file-level narrowing, and deterministic simulation tests out of the box. Every clean boundary directly translates into faster CI.
-- **Standalone in any TypeScript repo:** You do not need the Dads backend framework to use `dad-test`. Drop it in front of any npm, pnpm, Yarn, or Nx repository (`dad-test init` or `dad-test-nx`) to cut CI runtime and surface hidden coupling.
+- **Standalone in any TypeScript repo:** You do not need the Dads backend framework to use `dad-test`. Drop it in front of any npm, pnpm, Yarn, or Nx repository (`dad-test init`, or `dad-test-nx` from `@dads-framework/testing-nx`) to cut CI runtime and surface hidden coupling.
 
 ## Why it is more than standard TIA
 
@@ -17,7 +17,7 @@ Classic Test Impact Analysis tools stop at package-level affected graphs or prob
 2. **PostgreSQL migration & table-level narrowing:** Optional `workspace.sql` and per-task `sqlImpact` parse `.sql` files, `node-pg-migrate` builders and `.sql()` calls, and table-named schema snapshots across bidirectional foreign-key neighbors. Global DDL (`DO $$`, `CREATE EXTENSION`, `ALTER PUBLICATION`) fails closed to every database suite.
 3. **Repo coupling & precision X-ray (`dad-test diagnose`):** Runs on a clean checkout with no diff to measure effective vs. potential leaf-edit skip rates, rank widening culprits by blast radius, separate real runtime coupling from `import type`, and pair every finding with safety-tiered fix guides and explicit guardrails.
 4. **Content-hashed local & remote receipt caching (`--cache`, `--remote-cache`):** Shares verified passing receipts across local runs and CI workers (`file://`, `http://`, `https://`), keyed on source files, manifest, policy files, command, `execution.env`, and OS/arch/Node runtime fingerprint.
-5. **Deterministic Simulation Testing (`@dads-framework/testing/dst`):** Seeded simulation worlds (`createSimWorld`, `runSimulation`), delta-debugging shrinking, and fault-injecting adapters for Postgres serialization retries (`40001`/`40P01`), expiring tokens, duplicate/reordered queues, and mid-stream SSE revocations.
+5. **Deterministic Simulation Testing (`@dads-framework/testing-dst`):** Seeded simulation worlds (`createSimWorld`, `runSimulation`), delta-debugging shrinking, and fault-injecting adapters for Postgres serialization retries (`40001`/`40P01`), expiring tokens, duplicate/reordered queues, and mid-stream SSE revocations.
 
 ## Install and initialize
 
@@ -26,7 +26,7 @@ npm install --save-dev @dads-framework/testing
 npx dad-test init
 ```
 
-`dad-test init` inspects `pnpm-workspace.yaml`, `package.json` workspaces, or `dads.project.json` and writes `dads.testing.json` (using symbol-level `reachability` for both `test` and `typecheck`). For Nx workspaces, no manifest is required: run `npx dad-test diagnose` (which auto-detects `nx.json`) or `npx dad-test-nx diagnose|plan|run` for full Oxc symbol-level reachability directly against the live Nx project graph.
+`dad-test init` inspects `pnpm-workspace.yaml`, `package.json` workspaces, or `dads.project.json` and writes `dads.testing.json` (using symbol-level `reachability` for both `test` and `typecheck`). For Nx workspaces, no manifest is required: install `@dads-framework/testing-nx` and run `npx dad-test-nx diagnose|plan|run` for full Oxc symbol-level reachability directly against the live Nx project graph.
 
 ## Commands
 
@@ -56,7 +56,8 @@ For Nx monorepos, you do not need to rip out Nx on day one — and you do not ha
 
 ```sh
 # 1. Day 1 (zero edits): get the coupling X-ray and symbol-level planning in place
-npx dad-test diagnose
+npm install --save-dev @dads-framework/testing-nx
+npx dad-test-nx diagnose
 npx dad-test-nx plan --base origin/main
 
 # 2. Preview ejecting off Nx (dry-run — writes nothing)

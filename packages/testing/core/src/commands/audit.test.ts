@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDadTestCli, type DadTestCliIo } from "../dad-test-cli.js";
 import { isRecord } from "../parse-guards.js";
-import { createFakeNativeBinary } from "../test-support/native-fixture.js";
+import { createFakeNativeBinary, writeConfiguredWorkspaceManifest } from "../test-support/native-fixture.js";
 import { parseTestingManifest, serializeTestingManifest } from "../testing-manifest.js";
 import { collapseAuditImpactPaths } from "./audit-fix.js";
 
@@ -138,6 +138,7 @@ describe("manifest and CLI read-guard flags", () => {
 
   it("forwards --enforce-declared-reads and --no-enforce-declared-reads on plan and run", async () => {
     const dir = makeTempDir();
+    writeConfiguredWorkspaceManifest(dir);
     const fixture = createFakeNativeBinary(dir, {
       schemaVersion: 1,
       ok: true,

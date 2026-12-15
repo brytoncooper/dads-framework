@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "Release track to prepare: all (24 packages) or testing (6 testing packages)"
+        description: "Release track to prepare: all (31 packages) or testing (13 testing packages)"
         required: false
         default: "all"
         type: choice
@@ -99,14 +99,17 @@ jobs:
           node scripts/release/sync-package-licenses.mjs
           if [[ "$RELEASE_SCOPE" == "testing" ]]; then
             facade_version=$(node -p 'require("./packages/testing/core/package.json").version')
-            facade_tar="$FACADE_DIR/dads-framework-testing-$facade_version.tgz"
-            test -f "$facade_tar"
-            facade_extract="$RUNNER_TEMP/facade-extract"
-            mkdir -p "$facade_extract"
-            tar -xzf "$facade_tar" -C "$facade_extract"
-            test -d "$facade_extract/package/dist"
-            rm -rf packages/testing/core/dist
-            cp -R "$facade_extract/package/dist" packages/testing/core/dist
+            for entry in core:testing path-aliases:path-aliases dst:testing-dst esbuild:testing-esbuild eslint:testing-eslint nx:testing-nx; do
+              directory="${entry%%:*}"
+              tarball="$FACADE_DIR/dads-framework-${entry##*:}-$facade_version.tgz"
+              test -f "$tarball"
+              extract="$RUNNER_TEMP/testing-extract-$directory"
+              mkdir -p "$extract"
+              tar -xzf "$tarball" -C "$extract"
+              test -d "$extract/package/dist"
+              rm -rf "packages/testing/$directory/dist"
+              cp -R "$extract/package/dist" "packages/testing/$directory/dist"
+            done
           else
             npm run build
           fi

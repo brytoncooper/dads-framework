@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDadTestCli, type DadTestCliIo } from "../dad-test-cli.js";
+import { writeConfiguredWorkspaceManifest } from "../test-support/native-fixture.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -113,6 +114,72 @@ describe("dad-test run --verify-shadow", () => {
     expect(requests[1]).not.toHaveProperty("cache", true);
   });
 
+  it("prints the three-line run summary followed by a clean cut-over verdict in human mode", async () => {
+    const primary = {
+      schemaVersion: 1,
+      ok: true,
+      result: {
+        operation: "run",
+        plan: {
+          schemaVersion: 1,
+          scope: { kind: "base-to-working-tree", changedPaths: ["packages/a/src/x.ts"], fullFallback: false },
+          tasks: [
+            { id: "a:test", decision: "run", reason: "changed-owned-project", confidence: "proven", widened: false },
+            {
+              id: "b:test",
+              decision: "skip-proven-unaffected",
+              reason: "proven-unaffected",
+              confidence: "proven",
+              widened: false,
+            },
+          ],
+          issues: [],
+          complete: true,
+          counts: { run: 1, skipProvenUnaffected: 1 },
+        },
+        run: {
+          exitCode: 0,
+          tasks: [{ id: "a:test", status: "executed", exitCode: 0, durationMs: 10 }],
+          counts: { executed: 1, failed: 0, blocked: 0, notApplicable: 0, cached: 0 },
+        },
+      },
+    };
+    const shadow = {
+      schemaVersion: 1,
+      ok: true,
+      result: {
+        operation: "run",
+        plan: {
+          schemaVersion: 1,
+          scope: { kind: "explicit", changedPaths: [], fullFallback: false },
+          tasks: [{ id: "b:test", decision: "run", reason: "direct-task-input", confidence: "proven", widened: false }],
+          issues: [],
+          complete: true,
+          counts: { run: 1, skipProvenUnaffected: 0 },
+        },
+        run: {
+          exitCode: 0,
+          tasks: [{ id: "b:test", status: "executed", exitCode: 0, durationMs: 5 }],
+          counts: { executed: 1, failed: 0, blocked: 0, notApplicable: 0, cached: 0 },
+        },
+      },
+    };
+    const { directory, binary } = createSequencedNativeBinary([primary, shadow]);
+    const harness = createHarness(directory, binary);
+
+    expect(await runDadTestCli(["run", "--verify-shadow"], harness.io)).toBe(0);
+    expect(harness.stdout()).toBe(
+      [
+        "Ran 1/2 tasks · Skipped 1 (proven)",
+        "Widening: none (100% proven skips)",
+        "Next: dad-test explain --why <task> · dad-test hotspots · dad-test run --verify-shadow",
+        "Shadow verify: 1/1 proven skips re-ran clean · 0 escaped · 0 undeclared reads · reduction 50.0%",
+        "Verdict: zero false skips — safe to cut over.",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("reports escaped failures non-blocking by default and exits 1 with --fail-on-shadow-escape", async () => {
     const primaryResponse = {
       schemaVersion: 1,
@@ -180,7 +247,10 @@ describe("dad-test run --verify-shadow", () => {
     const h1 = createHarness(nonStrict.directory, nonStrict.binary);
     const nonStrictExit = await runDadTestCli(["run", "--verify-shadow"], h1.io);
     expect(nonStrictExit).toBe(0);
-    expect(h1.stdout()).toContain("shadow-verify: 0/1 skipped tasks passed, 1 escaped failures, 1 undeclared reads");
+    expect(h1.stdout()).toContain(
+      "Shadow verify: 0/1 proven skips re-ran clean · 1 escaped · 1 undeclared reads · reduction 50.0%\n" +
+        "Verdict: 1 false skip escaped — do not cut over; run dad-test explain --why b:test.\n",
+    );
     expect(h1.stdout()).toContain("ESCAPE b:test");
     expect(h1.stdout()).toContain("UNDECLARED b:test: settings/hidden.json");
 
@@ -221,6 +291,7 @@ function createSequencedNativeBinary(responses: readonly unknown[]): {
 } {
   const directory = mkdtempSync(join(tmpdir(), "dads-shadow-test-"));
   temporaryDirectories.push(directory);
+  writeConfiguredWorkspaceManifest(directory);
   const responsesFile = join(directory, "responses.json");
   const counterFile = join(directory, "counter.txt");
   const requestsFile = join(directory, "requests.jsonl");

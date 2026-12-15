@@ -4,6 +4,30 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **`@dads-framework/testing` split into focused packages (breaking for subpath consumers):** the facade now ships `dad-test` and `@dads-framework/testing/vitest` only. The other subpaths moved to sibling packages released with the testing facade at its version:
+  - `@dads-framework/testing/nx` → `@dads-framework/testing-nx` (also owns the `dad-test-nx` and `dad-test-import-nx` executables).
+  - `@dads-framework/testing/dst` → `@dads-framework/testing-dst`.
+  - `@dads-framework/testing/esbuild` → `@dads-framework/testing-esbuild`.
+  - `@dads-framework/testing/eslint` → `@dads-framework/testing-eslint`.
+  - `@dads-framework/testing/path-aliases` → `@dads-framework/path-aliases` (a runtime dependency of the facade, behind `dadsTsconfigPaths()`).
+- **`dad-test diagnose` in an Nx workspace without `dads.testing.json`** now refuses and points at `dad-test-nx diagnose` from `@dads-framework/testing-nx` instead of running the Nx adapter in-process.
+- **Headline CLI summary & `--verify-shadow` UX:** `dad-test run` human mode prints a concise 3-line summary (run/skip counts, saved time only when nested `--weights` supply recorded `durationMs`, top widening culprit, and pointers to `explain --why`, `hotspots`, and `--verify-shadow`).
+
+### Added
+
+- **`@dads-framework/testing` on musl Linux:** Added `@dads-framework/testing-native-linux-x64-musl` and `@dads-framework/testing-native-linux-arm64-musl` as optional native packages, so Alpine Linux containers install a working `dad-test` without a development binary. The facade detects musl from Node's diagnostic report (`ld-musl-*` / `libc.musl-*`) with `/lib/ld-musl-*.so.1` fallback, and the native release workflow builds both targets with `musl-tools` and smoke-tests each in `node:<version>-alpine`; release scope counts are now 13 testing packages and 31 overall.
+- **Zero-config onboarding:** `dad-test plan`, `run`, `explain`, `hotspots`, and `doctor` synthesize an in-memory manifest when `dads.testing.json` is absent and `--manifest` is omitted, passing it inline to the native engine and content-hashing canonical manifest bytes for `--cache`.
+- **Pluggable `TaskExecutor` seam (`dads-testing-core`):** Extracted `TaskExecutor` and `LocalProcessExecutor` beneath the task scheduler (`execute_request_with_executor`).
+- `defaultTestingManifestFileName` is exported from `@dads-framework/testing`.
+
+### Fixed
+
+- **Gitignored discovery safety:** `dad-test expand`, `plan`, and `init` now filter discovered manifest files through `git check-ignore --stdin -z` so gitignored scratch directories containing malformed or duplicate manifests never break workspace discovery.
+
 ## [0.6.8] - 2026-12-13
 
 ### Fixed

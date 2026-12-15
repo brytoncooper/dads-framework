@@ -6,7 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDadTestCli, type DadTestCliIo } from "./dad-test-cli.js";
-import { createFakeNativeBinary } from "./test-support/native-fixture.js";
+import { createFakeNativeBinary, writeConfiguredWorkspaceManifest } from "./test-support/native-fixture.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -137,6 +137,13 @@ describe("dad-test command line", () => {
     ]) {
       expect(usage).toContain(operation);
     }
+    const startHere = usage.indexOf("Start here:");
+    expect(startHere).toBeGreaterThan(-1);
+    expect(startHere).toBeLessThan(usage.indexOf("Commands:"));
+    for (const headline of ["dad-test explain --why <task>", "dad-test hotspots", "dad-test run --verify-shadow"]) {
+      expect(usage.indexOf(headline)).toBeGreaterThan(startHere);
+      expect(usage.indexOf(headline)).toBeLessThan(usage.indexOf("Commands:"));
+    }
     expect(harness.stderr()).toBe("");
   });
 
@@ -193,6 +200,7 @@ it.skipIf(!existsSync(builtCli))(spawnTestName, spawnPublishedBin);
 function makeTemporaryDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), "dads-testing-cli-"));
   temporaryDirectories.push(directory);
+  writeConfiguredWorkspaceManifest(directory);
   return directory;
 }
 

@@ -34,12 +34,17 @@ const usage =
   [
     "Usage: dad-test <plan|run|audit|explain|diagnose|doctor|hotspots|init|expand|check-boundaries> [options] [--json]",
     "",
+    "Start here:",
+    "  dad-test explain --why <task>   Why a task ran or was skipped, with path:line:col evidence",
+    "  dad-test hotspots               The files and barrels that widen the most tasks",
+    "  dad-test run --verify-shadow    Prove zero false skips against your existing CI before cutting over",
+    "",
     "Commands:",
     "  plan              Compute affected tasks without running them (--base, --head, --all, --only, --task, --kind, --target, --project, --exclude, --shard, --weights, --enforce-declared-reads, --no-enforce-declared-reads, --manifest)",
     "  run               Execute affected tasks (--base, --head, --all, --only, --task, --kind, --target, --project, --exclude, --shard, --weights, --plan-file, --jobs, --cache, --cache-dir, --remote-cache, --enforce-declared-reads, --no-enforce-declared-reads, --verify-shadow, --fail-on-shadow-escape, --stream, --report)",
     "  audit             Trace runtime workspace file reads per task and optionally patch dads.testing.json (--fix, --dry-run, --no-per-file, --project, --task, --jobs, --manifest)",
     "  explain           Show why each task ran or was skipped with located evidence (--base, --head, --all, --only, --task, --why)",
-    "  diagnose          Coupling & precision X-ray with widening culprits and fixes (--fix, --dry-run; auto-detects Nx workspaces)",
+    "  diagnose          Coupling & precision X-ray with widening culprits and fixes (--fix, --dry-run)",
     "  doctor            Verify Vitest tier parity, runner ↔ narrowing alignment, test ownership, and zero workspace uncertainties (--max-workspace-uncertainties, --manifest)",
     "  hotspots          Rank highest-blast-radius files, barrel re-export hubs, and projects (--limit, --min-projects, --barrels-only, --manifest)",
     "  init              Generate dads.testing.json for npm/pnpm/yarn or Nx workspaces (--discover, --manifest, --force)",
@@ -50,7 +55,7 @@ const usage =
     "  --json    Emit versioned machine-readable JSON output",
     "  --help    Show this help message",
     "",
-    "Nx workspaces: use 'dad-test-nx plan|run|diagnose' (or 'dad-test diagnose').",
+    "Nx workspaces: install @dads-framework/testing-nx and use 'dad-test-nx plan|run|diagnose|eject'.",
   ].join("\n") + "\n";
 
 const commands = new Map<string, DadTestCommand>([

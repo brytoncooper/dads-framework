@@ -46,3 +46,12 @@ export function createFakeNativeBinary(
     readRequest: (): unknown => JSON.parse(readFileSync(requestPath, "utf8")),
   };
 }
+
+/**
+ * Marks a fixture directory as a configured workspace, so a command reads its
+ * manifest from disk instead of entering zero-config inference. The fake
+ * engine never reads the file, so its content only has to exist.
+ */
+export function writeConfiguredWorkspaceManifest(directory: string): void {
+  writeFileSync(join(directory, "dads.testing.json"), "{}\n", "utf8");
+}

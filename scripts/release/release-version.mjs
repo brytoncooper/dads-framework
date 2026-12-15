@@ -5,6 +5,14 @@ const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/;
 const RELEASE_SCOPES = new Set(["all", "testing"]);
 export const TESTING_FACADE_PACKAGE = "@dads-framework/testing";
 const TESTING_NATIVE_PREFIX = "@dads-framework/testing-native-";
+/** JavaScript packages released with the testing facade and versioned from packages/testing/core. */
+export const TESTING_COMPANION_PACKAGES = Object.freeze([
+  "@dads-framework/path-aliases",
+  "@dads-framework/testing-dst",
+  "@dads-framework/testing-esbuild",
+  "@dads-framework/testing-eslint",
+  "@dads-framework/testing-nx",
+]);
 
 function readSemverVersion(filePath, label) {
   const { version } = JSON.parse(readFileSync(filePath, "utf8"));
@@ -26,7 +34,11 @@ export function testingReleaseVersion(root) {
 }
 
 export function isTestingReleasePackage(name) {
-  return name === TESTING_FACADE_PACKAGE || name.startsWith(TESTING_NATIVE_PREFIX);
+  return (
+    name === TESTING_FACADE_PACKAGE ||
+    TESTING_COMPANION_PACKAGES.includes(name) ||
+    name.startsWith(TESTING_NATIVE_PREFIX)
+  );
 }
 
 export function expectedPackageVersion(root, name) {

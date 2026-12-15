@@ -131,10 +131,16 @@ function toShadowUndeclaredRead(taskId: string, read: TestingUndeclaredRead): Sh
   };
 }
 
+/**
+ * Renders the human trust receipt: one counts line, one verdict line saying
+ * whether the skips are safe to cut over to, then one line per escape and per
+ * undeclared read. `--json` carries the receipt itself; this text is not a contract.
+ */
 export function renderShadowVerification(receipt: ShadowVerificationReceipt): string {
   const pct = (receipt.reductionRatio * 100).toFixed(1);
   const lines = [
-    `shadow-verify: ${String(receipt.verifiedSkipped)}/${String(receipt.skipped)} skipped tasks passed, ${String(receipt.escapedFailures.length)} escaped failures, ${String(receipt.undeclaredReads.length)} undeclared reads (reduction ${pct}%).`,
+    `Shadow verify: ${String(receipt.verifiedSkipped)}/${String(receipt.skipped)} proven skips re-ran clean · ${String(receipt.escapedFailures.length)} escaped · ${String(receipt.undeclaredReads.length)} undeclared reads · reduction ${pct}%`,
+    renderShadowVerdict(receipt),
   ];
   for (const failure of receipt.escapedFailures) {
     lines.push(
@@ -146,4 +152,16 @@ export function renderShadowVerification(receipt: ShadowVerificationReceipt): st
     lines.push(`  UNDECLARED ${read.taskId}: ${read.path}${loc}`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+function renderShadowVerdict(receipt: ShadowVerificationReceipt): string {
+  const escaped = receipt.escapedFailures.length;
+  if (escaped > 0) {
+    return `Verdict: ${String(escaped)} false skip${escaped === 1 ? "" : "s"} escaped — do not cut over; run dad-test explain --why ${receipt.escapedFailures[0]?.taskId ?? "<task>"}.`;
+  }
+  if (receipt.skipped === 0) return "Verdict: nothing was skipped, so there was nothing to verify.";
+  if (receipt.undeclaredReads.length > 0) {
+    return "Verdict: zero false skips, but undeclared reads were observed — declare them before cutting over.";
+  }
+  return "Verdict: zero false skips — safe to cut over.";
 }

@@ -4,7 +4,7 @@
 //! scheduler never invents an independent dependency closure.
 use crate::manifest::{DeclaredTask, TaskExecution};
 use crate::protocol::TaskCacheInputs;
-use crate::receipts::{TaskReceiptRequest, TaskReceiptStore};
+use crate::receipts::{ManifestIdentity, TaskReceiptRequest, TaskReceiptStore};
 use std::path::Path;
 
 pub(super) fn compute_task_receipt_key(
@@ -13,7 +13,7 @@ pub(super) fn compute_task_receipt_key(
     execution: &TaskExecution,
     selected_files: &[String],
     cache_inputs: Option<&TaskCacheInputs>,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     workspace_root: &Path,
 ) -> Option<String> {
     let store = receipts?;
@@ -35,7 +35,7 @@ pub(super) fn compute_task_receipt_key(
         project_roots: &inputs.project_roots,
         impact_paths: &inputs.impact_paths,
         extra_files: &inputs.extra_files,
-        manifest_path: manifest_file,
+        manifest: manifest_identity,
         workspace_root,
     })
 }

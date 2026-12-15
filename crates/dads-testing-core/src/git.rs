@@ -3,8 +3,9 @@
 use crate::execute::{TestingError, message};
 use crate::manifest::validate_relative_path;
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 pub(crate) fn git_changed_paths(
     workspace_root: &Path,
@@ -83,4 +84,55 @@ pub(crate) fn resolve_git_ref(
         .trim()
         .to_owned();
     Ok(resolved)
+}
+
+/// Returns the subset of workspace-relative `paths` that Git ignores (root and nested
+/// `.gitignore`, `.git/info/exclude`, and the global excludes file), or `None` when Git cannot
+/// answer (not a repository, Git missing, or a fatal error).
+///
+/// Tracked paths are never reported, because `git check-ignore` without `--no-index` does not
+/// match index entries; callers must therefore pass file paths, not directories, so a tracked
+/// file inside an ignored directory stays visible. Stdin is written from a separate thread so a
+/// large batch cannot deadlock against Git filling its stdout pipe.
+pub(crate) fn git_ignored_paths(
+    workspace_root: &Path,
+    paths: &[String],
+) -> Option<BTreeSet<String>> {
+    if paths.is_empty() {
+        return Some(BTreeSet::new());
+    }
+    let mut child = Command::new("git")
+        .args(["check-ignore", "--stdin", "-z"])
+        .current_dir(workspace_root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let output = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for path in paths {
+                if stdin.write_all(path.as_bytes()).is_err() || stdin.write_all(&[0]).is_err() {
+                    break;
+                }
+            }
+        });
+        child.wait_with_output()
+    })
+    .ok()?;
+    // Exit 0 = one or more paths ignored; exit 1 = none ignored; anything else = no answer.
+    match output.status.code() {
+        Some(0) => Some(
+            output
+                .stdout
+                .split(|byte| *byte == 0)
+                .filter(|value| !value.is_empty())
+                .filter_map(|value| std::str::from_utf8(value).ok())
+                .map(str::to_owned)
+                .collect(),
+        ),
+        Some(1) => Some(BTreeSet::new()),
+        _ => None,
+    }
 }

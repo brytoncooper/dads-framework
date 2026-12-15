@@ -14,7 +14,7 @@ use crate::git_state::{GitState, canonical_workspace, git_dir, indexed_git_state
 use crate::issues::{failure, fallback, fallback_with, issue};
 use crate::persist::persist_graph;
 use crate::snapshot::{
-    Snapshot, manifest_digest, patchable_paths, read_snapshot, snapshot_matches,
+    Snapshot, manifest_digest, patchable_paths, read_snapshot, snapshot_matches, stable_digest,
 };
 
 mod cache_dir;
@@ -126,7 +126,12 @@ fn establish_identity(request: &NativeRequest) -> Result<SnapshotIdentity, Store
             "Cannot locate the worktree Git metadata directory.",
         ));
     };
-    let Some(digest) = manifest_digest(&workspace, request.manifest_path.as_deref()) else {
+    let digest = match dads_testing_core::inline_manifest_bytes(request) {
+        Some(inline) => Some(stable_digest(&inline)),
+        None if request.manifest.is_some() => None,
+        None => manifest_digest(&workspace, request.manifest_path.as_deref()),
+    };
+    let Some(digest) = digest else {
         return Err(failure(
             "snapshot-manifest-unavailable",
             "Cannot read the testing manifest for snapshot validation.",

@@ -235,7 +235,7 @@ describe("dad-test diagnose --fix", () => {
     expect(temporaryFilesIn(workspaceRoot)).toEqual([]);
   });
 
-  it("refuses --fix without a manifest, refuses manifest-less Nx mode, and refuses --dry-run without --fix", async () => {
+  it("refuses --fix without a manifest, refuses manifest-less Nx mode with and without --fix, and refuses --dry-run without --fix", async () => {
     const emptyDir = makeTemporaryDirectory();
     const binary = createMultiOpNativeBinary(makeTemporaryDirectory(), { diagnose: fixableDiagnosis, planOk: true });
 
@@ -247,6 +247,12 @@ describe("dad-test diagnose --fix", () => {
     const nxHarness = createHarness(nxDir, binary.binary);
     expect(await runDadTestCli(["diagnose", "--fix"], nxHarness.io)).toBe(1);
     expect(nxHarness.stderr()).toContain("manifest-less Nx mode");
+
+    const nxDiagnose = createHarness(nxDir, binary.binary);
+    expect(await runDadTestCli(["diagnose"], nxDiagnose.io)).toBe(1);
+    expect(nxDiagnose.stderr()).toContain("Nx workspace detected and no dads.testing.json found");
+    expect(nxDiagnose.stderr()).toContain("@dads-framework/testing-nx");
+    expect(nxDiagnose.stderr()).toContain("dad-test-nx diagnose");
 
     const dryOnly = createHarness(emptyDir, binary.binary);
     expect(await runDadTestCli(["diagnose", "--dry-run"], dryOnly.io)).toBe(1);

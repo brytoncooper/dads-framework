@@ -42,12 +42,12 @@ fn dst_harness_executes_all_95_mutations_with_zero_harness_errors() {
         filter_mutation: None,
     };
     let summary = run_dst_sweep(&config).expect("DST sweep executes cleanly");
-    assert_eq!(summary.scenarios_run, MutationKind::ALL.len());
     assert_eq!(
         summary.harness_errors, 0,
         "harness errors: {:?}",
         summary.sample_failures
     );
+    assert_eq!(summary.scenarios_run, MutationKind::ALL.len());
     assert_eq!(
         summary.soundness_misses_total, 0,
         "soundness misses detected: {:#?}",

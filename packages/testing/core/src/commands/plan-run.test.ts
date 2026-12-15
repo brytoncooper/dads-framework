@@ -197,7 +197,7 @@ describe("plan/run --report", () => {
     const exitCode = await runDadTestCli(["run", "--all", "--report", "out.json"], harness.io);
 
     expect(exitCode).toBe(0);
-    expect(harness.stdout()).toContain("run completed.");
+    expect(harness.stdout()).toContain("Ran 1/1 tasks · Skipped 0 (proven)");
     expect(harness.stdout().endsWith("report written: out.json\n")).toBe(true);
     const written: unknown = JSON.parse(readFileSync(join(directory, "out.json"), "utf8"));
     expect(written).toEqual(expectedRunReport);
@@ -369,7 +369,7 @@ describe("plan/run --report", () => {
     const humanHarness = createHarness(directory, fixture.binary);
     expect(await runDadTestCli(["run", "--only", "--task", "api:test"], humanHarness.io)).toBe(0);
     expect(fixture.readRequest()).toMatchObject({ operation: "run", only: true, taskIds: ["api:test"], stream: true });
-    expect(humanHarness.stdout()).toContain("run completed.");
+    expect(humanHarness.stdout()).toContain("Ran 1/1 tasks · Skipped 0 (proven)");
     expect(humanHarness.stdout()).not.toContain('"tasks": [');
 
     const parsedManifest: unknown = JSON.parse(singleProjectManifest);
@@ -474,6 +474,138 @@ describe("plan/run --report", () => {
       ),
     ).toBe(1);
     expect(badHarness.stderr()).toContain("durationMs");
+  });
+});
+
+/** Two projects, one skipped and one widened by an unresolvable import, so every summary line has something to say. */
+const wideningPlanResult = {
+  schemaVersion: 1,
+  scope: { kind: "working-tree", changedPaths: ["apps/api/src/x.ts"], fullFallback: false },
+  tasks: [
+    {
+      id: "api:test",
+      project: "api",
+      decision: "run",
+      reason: "widened",
+      confidence: "uncertain",
+      widened: true,
+      causes: [{ kind: "issue", index: 1 }],
+    },
+    {
+      id: "web:test",
+      project: "web",
+      decision: "skip-proven-unaffected",
+      reason: "proven-unaffected",
+      confidence: "proven",
+      widened: false,
+    },
+  ],
+  issues: [
+    { code: "graph-module-parsed", message: "parsed", severity: "info" },
+    {
+      code: "unresolved-dynamic-import",
+      message: "dynamic import with a computed specifier",
+      severity: "uncertainty",
+      path: "apps/api/src/load.ts",
+      line: 12,
+      column: 7,
+    },
+  ],
+  complete: true,
+  counts: { run: 1, skipProvenUnaffected: 1 },
+};
+
+const wideningRunResult = {
+  tasks: [{ id: "api:test", status: "failed", exitCode: 1, durationMs: 5, cached: false }],
+  counts: { executed: 0, failed: 1, blocked: 0, notApplicable: 0, cached: 0 },
+  exitCode: 1,
+};
+
+describe("run human summary", () => {
+  it("prints exactly three lines with no widening and no saved time without --weights", async () => {
+    const directory = makeManifestDirectory();
+    const fixture = createFakeNativeBinary(directory, {
+      schemaVersion: 1,
+      ok: true,
+      result: { operation: "run", plan: planResult, run: runResult },
+    });
+    const harness = createHarness(directory, fixture.binary);
+
+    expect(await runDadTestCli(["run", "--all"], harness.io)).toBe(0);
+    expect(harness.stdout()).toBe(
+      [
+        "Ran 1/1 tasks · Skipped 0 (proven)",
+        "Widening: none (100% proven skips)",
+        "Next: dad-test explain --why <task> · dad-test hotspots · dad-test run --verify-shadow",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("names the top widening issue with path:line:col and the widened task to explain", async () => {
+    const directory = makeManifestDirectory();
+    const fixture = createFakeNativeBinary(directory, {
+      schemaVersion: 1,
+      ok: true,
+      result: { operation: "run", plan: wideningPlanResult, run: wideningRunResult },
+    });
+    const harness = createHarness(directory, fixture.binary);
+
+    expect(await runDadTestCli(["run", "--all"], harness.io)).toBe(1);
+    expect(harness.stdout()).toBe(
+      [
+        "Ran 1/2 tasks · Skipped 1 (proven) · 1 failed",
+        "Widening: 1 task widened · top: apps/api/src/load.ts:12:7 unresolved-dynamic-import — dynamic import with a computed specifier",
+        "Next: dad-test explain --why api:test · dad-test hotspots · dad-test run --verify-shadow",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("reports saved time only from durationMs recorded in --weights, never from flat weights", async () => {
+    const directory = makeManifestDirectory();
+    writeFileSync(
+      join(directory, "durations.json"),
+      JSON.stringify({ projects: { api: { durationMs: 90_000 }, web: { durationMs: 150_000 } } }),
+      "utf8",
+    );
+    writeFileSync(join(directory, "flat.json"), JSON.stringify({ api: 90_000, web: 150_000 }), "utf8");
+    const fixture = createFakeNativeBinary(directory, {
+      schemaVersion: 1,
+      ok: true,
+      result: { operation: "run", plan: wideningPlanResult, run: wideningRunResult },
+    });
+
+    const recorded = createHarness(directory, fixture.binary);
+    await runDadTestCli(["run", "--all", "--weights", "durations.json"], recorded.io);
+    // Only `web` was skipped in full, so only its recorded 150s counts.
+    expect(recorded.stdout().split("\n")[0]).toBe("Ran 1/2 tasks · Skipped 1 (proven) · 1 failed · Saved ~3m");
+
+    const flat = createHarness(directory, fixture.binary);
+    await runDadTestCli(["run", "--all", "--weights", "flat.json"], flat.io);
+    expect(flat.stdout().split("\n")[0]).toBe("Ran 1/2 tasks · Skipped 1 (proven) · 1 failed");
+    expect(flat.stdout()).not.toContain("Saved");
+  });
+
+  it("leaves run --json byte-identical to the native result, with or without --weights", async () => {
+    const directory = makeManifestDirectory();
+    writeFileSync(
+      join(directory, "durations.json"),
+      JSON.stringify({ projects: { web: { durationMs: 150_000 } } }),
+      "utf8",
+    );
+    const fixture = createFakeNativeBinary(directory, {
+      schemaVersion: 1,
+      ok: true,
+      result: { operation: "run", plan: wideningPlanResult, run: wideningRunResult },
+    });
+    const expected = `${JSON.stringify({ schemaVersion: 1, ok: true, result: { plan: wideningPlanResult, run: wideningRunResult } })}\n`;
+
+    for (const extra of [[], ["--weights", "durations.json"]]) {
+      const harness = createHarness(directory, fixture.binary);
+      expect(await runDadTestCli(["run", "--all", ...extra, "--json"], harness.io)).toBe(1);
+      expect(harness.stdout()).toBe(expected);
+    }
   });
 });
 

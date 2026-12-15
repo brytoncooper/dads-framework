@@ -1,7 +1,7 @@
 {
   "packages": [
     "@dads-framework/testing",
-    "@dads-framework/testing/nx",
+    "@dads-framework/testing-nx",
     "@dads-framework/toolbox",
     "create-dads",
     "@dads-framework/core",

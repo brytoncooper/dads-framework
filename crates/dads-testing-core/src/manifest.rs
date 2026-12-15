@@ -189,6 +189,25 @@ pub(crate) fn load_manifest(path: &Path) -> Result<TestingManifest, TestingError
         .map_err(|error| message(format!("Unable to read {}: {error}", path.display())))?;
     let manifest: TestingManifest = serde_json::from_str(&contents)
         .map_err(|error| message(format!("Invalid dads.testing.json: {error}")))?;
+    require_schema_version(manifest)
+}
+
+/// The label an inline (zero-config) manifest carries in diagnostics, where a file path would be.
+pub(crate) const INFERRED_MANIFEST_LABEL: &str = "<inferred>";
+
+/// Parses the inline manifest a host synthesized in zero-config mode.
+pub(crate) fn parse_inline_manifest(
+    value: &serde_json::Value,
+) -> Result<TestingManifest, TestingError> {
+    let manifest = TestingManifest::deserialize(value).map_err(|error| {
+        message(format!(
+            "Invalid inline manifest {INFERRED_MANIFEST_LABEL}: {error}"
+        ))
+    })?;
+    require_schema_version(manifest)
+}
+
+fn require_schema_version(manifest: TestingManifest) -> Result<TestingManifest, TestingError> {
     if manifest.schema_version != 1 {
         return Err(message(format!(
             "Unsupported manifest schemaVersion {}. Expected 1.",

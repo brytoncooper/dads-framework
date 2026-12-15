@@ -32,7 +32,12 @@ const entries = new Map([
   ["@dads-framework/identity", { subpaths: ["scim", "testing", "impersonation"] }],
   ["@dads-framework/job-queue", { subpaths: ["core", "testing", "core/testing", "core/provider"] }],
   ["@dads-framework/object-storage", { subpaths: ["core", "testing"] }],
-  ["@dads-framework/testing", { subpaths: ["nx", "path-aliases"] }],
+  ["@dads-framework/testing", { subpaths: ["vitest"] }],
+  ["@dads-framework/path-aliases", { subpaths: [] }],
+  ["@dads-framework/testing-dst", { subpaths: [] }],
+  ["@dads-framework/testing-esbuild", { subpaths: [] }],
+  ["@dads-framework/testing-eslint", { subpaths: [] }],
+  ["@dads-framework/testing-nx", { subpaths: [] }],
 ]);
 
 const absentProviders = new Map([
@@ -48,6 +53,9 @@ const absentProviders = new Map([
     ["@aws-sdk/client-s3", "@aws-sdk/cloudfront-signer", "@aws-sdk/s3-request-presigner"],
   ],
   ["@dads-framework/testing", ["nx", "vite"]],
+  ["@dads-framework/testing-esbuild", ["esbuild"]],
+  ["@dads-framework/testing-eslint", ["eslint", "nx"]],
+  ["@dads-framework/testing-nx", ["nx", "vite"]],
 ]);
 
 export function consolidatedPackageProof(packageName) {

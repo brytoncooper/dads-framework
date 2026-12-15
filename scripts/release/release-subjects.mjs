@@ -2,11 +2,11 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { TESTING_FACADE_PACKAGE, expectedPackageVersion, normalizeReleaseScope } from "./release-version.mjs";
+import { expectedPackageVersion, isTestingReleasePackage, normalizeReleaseScope } from "./release-version.mjs";
 import { releaseWorkspaces } from "./release-workspaces.mjs";
 
-const ALL_RELEASE_PACKAGE_COUNT = 24;
-const TESTING_RELEASE_PACKAGE_COUNT = 6;
+const ALL_RELEASE_PACKAGE_COUNT = 31;
+const TESTING_RELEASE_PACKAGE_COUNT = 13;
 
 function readJson(file) {
   return JSON.parse(readFileSync(file, "utf8"));
@@ -25,12 +25,12 @@ export function releaseSubjects(root, directory, scope = "all") {
   const facade = readJson(join(root, "packages/testing/core/package.json"));
   const native = Object.keys(facade.optionalDependencies ?? {});
   const selectedWorkspaces =
-    normalizedScope === "testing" ? workspaces.filter(({ name }) => name === TESTING_FACADE_PACKAGE) : workspaces;
+    normalizedScope === "testing" ? workspaces.filter(({ name }) => isTestingReleasePackage(name)) : workspaces;
   const expectedCount = normalizedScope === "testing" ? TESTING_RELEASE_PACKAGE_COUNT : ALL_RELEASE_PACKAGE_COUNT;
   const expectedNames = new Set([...selectedWorkspaces.map(({ name }) => name), ...native]);
-  if (native.length !== 5 || expectedNames.size !== expectedCount) {
+  if (native.length !== 7 || expectedNames.size !== expectedCount) {
     throw new Error(
-      `Expected exactly ${expectedCount} release names for scope "${normalizedScope}", including five native packages.`,
+      `Expected exactly ${expectedCount} release names for scope "${normalizedScope}", including seven native packages.`,
     );
   }
   const archives = readdirSync(directory)

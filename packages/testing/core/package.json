@@ -6,34 +6,12 @@
     "node": ">=22"
   },
   "bin": {
-    "dad-test": "./bin/dad-test.js",
-    "dad-test-import-nx": "./bin/dad-test-import-nx.js",
-    "dad-test-nx": "./bin/dad-test-nx.js"
+    "dad-test": "./bin/dad-test.js"
   },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./dst": {
-      "types": "./dist/dst/index.d.ts",
-      "default": "./dist/dst/index.js"
-    },
-    "./esbuild": {
-      "types": "./dist/esbuild/index.d.ts",
-      "default": "./dist/esbuild/index.js"
-    },
-    "./eslint": {
-      "types": "./dist/eslint/index.d.ts",
-      "default": "./dist/eslint/index.js"
-    },
-    "./nx": {
-      "types": "./dist/nx/index.d.ts",
-      "default": "./dist/nx/index.js"
-    },
-    "./path-aliases": {
-      "types": "./dist/path-aliases/index.d.ts",
-      "default": "./dist/path-aliases/index.js"
     },
     "./vitest": {
       "types": "./dist/vitest/index.d.ts",
@@ -43,9 +21,7 @@
   "files": [
     "bin",
     "dist",
-    "README.md",
-    "dst/README.md",
-    "nx/README.md"
+    "README.md"
   ],
   "scripts": {
     "prepublishOnly": "node ../../../scripts/verify-prepublish.mjs",
@@ -53,11 +29,16 @@
     "test": "vitest run",
     "typecheck": "tsc -b --pretty false"
   },
+  "dependencies": {
+    "@dads-framework/path-aliases": "0.9.5"
+  },
   "optionalDependencies": {
     "@dads-framework/testing-native-darwin-arm64": "0.9.5",
     "@dads-framework/testing-native-darwin-x64": "0.9.5",
     "@dads-framework/testing-native-linux-arm64-gnu": "0.9.5",
+    "@dads-framework/testing-native-linux-arm64-musl": "0.9.5",
     "@dads-framework/testing-native-linux-x64-gnu": "0.9.5",
+    "@dads-framework/testing-native-linux-x64-musl": "0.9.5",
     "@dads-framework/testing-native-win32-x64": "0.9.5"
   },
   "license": "MIT",

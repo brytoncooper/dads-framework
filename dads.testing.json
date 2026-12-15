@@ -52,6 +52,16 @@
         "spicedb-access:typecheck",
         "sqlite-access:test",
         "sqlite-access:typecheck",
+        "path-aliases:test",
+        "path-aliases:typecheck",
+        "testing-dst:test",
+        "testing-dst:typecheck",
+        "testing-esbuild:test",
+        "testing-esbuild:typecheck",
+        "testing-eslint:test",
+        "testing-eslint:typecheck",
+        "testing-nx:test",
+        "testing-nx:typecheck",
         "testing:test",
         "testing:typecheck",
         "toolbox:test",
@@ -288,6 +298,7 @@
         "postgres-access",
         "spicedb-access",
         "testing",
+        "testing-dst",
         "toolbox",
         "ui"
       ],
@@ -324,9 +335,39 @@
       "tags": ["kind:binding", "scope:package"]
     },
     {
+      "id": "path-aliases",
+      "root": "packages/testing/path-aliases",
+      "fallbackDependencies": [],
+      "tags": ["kind:core", "scope:package"]
+    },
+    {
+      "id": "testing-dst",
+      "root": "packages/testing/dst",
+      "fallbackDependencies": [],
+      "tags": ["kind:core", "scope:package"]
+    },
+    {
+      "id": "testing-esbuild",
+      "root": "packages/testing/esbuild",
+      "fallbackDependencies": [],
+      "tags": ["kind:core", "scope:package"]
+    },
+    {
+      "id": "testing-eslint",
+      "root": "packages/testing/eslint",
+      "fallbackDependencies": [],
+      "tags": ["kind:core", "scope:package"]
+    },
+    {
+      "id": "testing-nx",
+      "root": "packages/testing/nx",
+      "fallbackDependencies": ["testing"],
+      "tags": ["kind:adapter", "scope:package"]
+    },
+    {
       "id": "testing",
       "root": "packages/testing/core",
-      "fallbackDependencies": [],
+      "fallbackDependencies": ["path-aliases"],
       "tags": ["kind:core", "scope:package"]
     },
     {
@@ -1300,6 +1341,206 @@
           "packages/server/sqlite-access/package.json",
           "packages/server/sqlite-access/tsconfig.json",
           "packages/server/sqlite-access/tsconfig.tests.json"
+        ]
+      }
+    },
+    {
+      "id": "path-aliases:test",
+      "project": "path-aliases",
+      "kind": "test",
+      "execution": {
+        "executable": "node",
+        "args": ["node_modules/vitest/vitest.mjs", "run", "packages/testing/path-aliases/"],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": ["packages/testing/path-aliases/package.json"]
+      }
+    },
+    {
+      "id": "path-aliases:typecheck",
+      "project": "path-aliases",
+      "kind": "typecheck",
+      "execution": {
+        "executable": "node",
+        "args": [
+          "node_modules/typescript-native/bin/tsc",
+          "-p",
+          "packages/testing/path-aliases/tsconfig.tests.json",
+          "--pretty",
+          "false"
+        ],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": [
+          "packages/testing/path-aliases/package.json",
+          "packages/testing/path-aliases/tsconfig.json",
+          "packages/testing/path-aliases/tsconfig.tests.json"
+        ]
+      }
+    },
+    {
+      "id": "testing-dst:test",
+      "project": "testing-dst",
+      "kind": "test",
+      "execution": {
+        "executable": "node",
+        "args": ["node_modules/vitest/vitest.mjs", "run", "packages/testing/dst/"],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": ["packages/testing/dst/package.json"]
+      }
+    },
+    {
+      "id": "testing-dst:typecheck",
+      "project": "testing-dst",
+      "kind": "typecheck",
+      "execution": {
+        "executable": "node",
+        "args": [
+          "node_modules/typescript-native/bin/tsc",
+          "-p",
+          "packages/testing/dst/tsconfig.tests.json",
+          "--pretty",
+          "false"
+        ],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": [
+          "packages/testing/dst/package.json",
+          "packages/testing/dst/tsconfig.json",
+          "packages/testing/dst/tsconfig.tests.json"
+        ]
+      }
+    },
+    {
+      "id": "testing-esbuild:test",
+      "project": "testing-esbuild",
+      "kind": "test",
+      "execution": {
+        "executable": "node",
+        "args": ["node_modules/vitest/vitest.mjs", "run", "packages/testing/esbuild/"],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": ["packages/testing/esbuild/package.json"]
+      }
+    },
+    {
+      "id": "testing-esbuild:typecheck",
+      "project": "testing-esbuild",
+      "kind": "typecheck",
+      "execution": {
+        "executable": "node",
+        "args": [
+          "node_modules/typescript-native/bin/tsc",
+          "-p",
+          "packages/testing/esbuild/tsconfig.tests.json",
+          "--pretty",
+          "false"
+        ],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": [
+          "packages/testing/esbuild/package.json",
+          "packages/testing/esbuild/tsconfig.json",
+          "packages/testing/esbuild/tsconfig.tests.json"
+        ]
+      }
+    },
+    {
+      "id": "testing-eslint:test",
+      "project": "testing-eslint",
+      "kind": "test",
+      "execution": {
+        "executable": "node",
+        "args": ["node_modules/vitest/vitest.mjs", "run", "packages/testing/eslint/"],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": ["packages/testing/eslint/package.json"]
+      }
+    },
+    {
+      "id": "testing-eslint:typecheck",
+      "project": "testing-eslint",
+      "kind": "typecheck",
+      "execution": {
+        "executable": "node",
+        "args": [
+          "node_modules/typescript-native/bin/tsc",
+          "-p",
+          "packages/testing/eslint/tsconfig.tests.json",
+          "--pretty",
+          "false"
+        ],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": [
+          "packages/testing/eslint/package.json",
+          "packages/testing/eslint/tsconfig.json",
+          "packages/testing/eslint/tsconfig.tests.json"
+        ]
+      }
+    },
+    {
+      "id": "testing-nx:test",
+      "project": "testing-nx",
+      "kind": "test",
+      "execution": {
+        "executable": "node",
+        "args": ["node_modules/vitest/vitest.mjs", "run", "packages/testing/nx/"],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": ["packages/testing/nx/package.json"]
+      }
+    },
+    {
+      "id": "testing-nx:typecheck",
+      "project": "testing-nx",
+      "kind": "typecheck",
+      "execution": {
+        "executable": "node",
+        "args": [
+          "node_modules/typescript-native/bin/tsc",
+          "-p",
+          "packages/testing/nx/tsconfig.tests.json",
+          "--pretty",
+          "false"
+        ],
+        "cwd": "."
+      },
+      "dependsOn": [],
+      "impact": {
+        "mode": "reachability",
+        "paths": [
+          "packages/testing/nx/package.json",
+          "packages/testing/nx/tsconfig.json",
+          "packages/testing/nx/tsconfig.tests.json"
         ]
       }
     },

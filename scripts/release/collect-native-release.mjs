@@ -10,8 +10,8 @@ if (!inputs || !output) throw new Error("Expected native input and release outpu
 
 const version = testingReleaseVersion(process.cwd());
 const entries = readdirSync(inputs, { withFileTypes: true });
-if (entries.length !== 5 || entries.some((entry) => !entry.isDirectory())) {
-  throw new Error("Expected five hosted native matrix artifacts.");
+if (entries.length !== 7 || entries.some((entry) => !entry.isDirectory())) {
+  throw new Error("Expected seven hosted native matrix artifacts.");
 }
 for (const entry of entries) {
   const directory = join(inputs, entry.name);

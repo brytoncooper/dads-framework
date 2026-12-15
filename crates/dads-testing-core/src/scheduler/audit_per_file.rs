@@ -22,6 +22,7 @@ use super::{RunOptions, run_plan_once};
 use crate::execute::TestingError;
 use crate::manifest::{DeclaredTask, TestingManifest};
 use crate::protocol::{PlanResult, RunResult, TaskReadGuardAllowlist, UndeclaredRead};
+use crate::receipts::ManifestIdentity;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -45,7 +46,7 @@ struct Pass3Candidate {
 pub(super) fn run_plan_audit_per_file(
     manifest: &TestingManifest,
     workspace_root: &Path,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     plan: &PlanResult,
     options: RunOptions<'_>,
 ) -> Result<RunResult, TestingError> {
@@ -60,7 +61,7 @@ pub(super) fn run_plan_audit_per_file(
     let mut pass1_run = run_plan_once(
         manifest,
         workspace_root,
-        manifest_file,
+        manifest_identity,
         &pass1_plan,
         RunOptions {
             audit_per_file: false,
@@ -86,7 +87,7 @@ pub(super) fn run_plan_audit_per_file(
     let (mut confirmed_by_task, pass3_candidates) = run_pass2_groups(
         manifest,
         workspace_root,
-        manifest_file,
+        manifest_identity,
         &declared,
         &flagged_specs,
         &options,
@@ -96,7 +97,7 @@ pub(super) fn run_plan_audit_per_file(
         run_pass3_single_files(
             manifest,
             workspace_root,
-            manifest_file,
+            manifest_identity,
             &declared,
             &pass3_candidates,
             &options,
@@ -199,7 +200,7 @@ fn tag_single_file_reads(
 fn run_pass2_groups(
     manifest: &TestingManifest,
     workspace_root: &Path,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     declared: &BTreeMap<&str, &DeclaredTask>,
     flagged_specs: &[&NarrowedTaskSpec],
     options: &RunOptions<'_>,
@@ -241,7 +242,7 @@ fn run_pass2_groups(
     let pass2_run = run_plan_once(
         &pass2_manifest,
         workspace_root,
-        manifest_file,
+        manifest_identity,
         &pass2_plan,
         audit_subrun_options(options),
     )?;
@@ -279,7 +280,7 @@ fn run_pass2_groups(
 fn run_pass3_single_files(
     manifest: &TestingManifest,
     workspace_root: &Path,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     declared: &BTreeMap<&str, &DeclaredTask>,
     candidates: &[Pass3Candidate],
     options: &RunOptions<'_>,
@@ -316,7 +317,7 @@ fn run_pass3_single_files(
     let pass3_run = run_plan_once(
         &pass3_manifest,
         workspace_root,
-        manifest_file,
+        manifest_identity,
         &pass3_plan,
         audit_subrun_options(options),
     )?;

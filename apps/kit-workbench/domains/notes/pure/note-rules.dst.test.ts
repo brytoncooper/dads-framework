@@ -4,7 +4,7 @@ import {
   defineSimAction,
   defineSimulation,
   runSimulation,
-} from "@dads-framework/testing/dst";
+} from "@dads-framework/testing-dst";
 import { describe, expect, it } from "vitest";
 import { noteIdSchema } from "../contract/wire.js";
 import {

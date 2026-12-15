@@ -86,6 +86,21 @@ pub(super) fn worker_panic_result(id: &str) -> TaskRunResult {
     }
 }
 
+/// A batch member the task executor returned no result for fails closed.
+pub(super) fn executor_missing_result(id: &str) -> TaskRunResult {
+    TaskRunResult {
+        id: id.into(),
+        status: "failed".into(),
+        exit_code: None,
+        duration_ms: None,
+        stdout: None,
+        stderr: None,
+        error: Some("Task executor did not report a result for this task.".into()),
+        cached: false,
+        undeclared_reads: Vec::new(),
+    }
+}
+
 pub(super) fn completed_task_result(
     id: String,
     exit_code: Option<i32>,

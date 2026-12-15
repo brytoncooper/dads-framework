@@ -1,3 +1,5 @@
+import type { TestingManifest } from "./testing-manifest.js";
+
 export type TestingTaskShard = {
   readonly index: number;
   readonly total: number;
@@ -18,6 +20,8 @@ export type TestingPlanShard = {
 export type TestingOperationRequest = {
   readonly workspaceRoot: string;
   readonly manifestPath?: string;
+  /** Zero-config mode: an inline manifest sent instead of a manifest file. Mutually exclusive with `manifestPath`. */
+  readonly manifest?: TestingManifest;
   readonly base?: string;
   readonly head?: string;
   readonly all?: boolean;
@@ -301,6 +305,8 @@ export type TestingDiagnoseResult = {
 export type TestingDoctorRequest = {
   readonly workspaceRoot: string;
   readonly manifestPath?: string;
+  /** Zero-config mode: an inline manifest sent instead of a manifest file. */
+  readonly manifest?: TestingManifest;
   readonly nativeBinary?: string;
 };
 

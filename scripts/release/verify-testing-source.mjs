@@ -17,6 +17,16 @@ function discoverTests(root, directory) {
     .map((entry) => `${directory}/${entry}`);
 }
 
+/** The testing facade and the companion packages released with it. */
+const TESTING_PACKAGE_DIRECTORIES = Object.freeze([
+  "packages/testing/core/",
+  "packages/testing/dst/",
+  "packages/testing/esbuild/",
+  "packages/testing/eslint/",
+  "packages/testing/nx/",
+  "packages/testing/path-aliases/",
+]);
+
 export function testingSourceSteps(root = REPOSITORY_ROOT, env = process.env) {
   const scriptTests = [...discoverTests(root, "scripts/testing"), ...discoverTests(root, "scripts/release")];
   const vitestArgs = [VITEST, "run"];
@@ -24,7 +34,7 @@ export function testingSourceSteps(root = REPOSITORY_ROOT, env = process.env) {
   if (maxWorkers !== undefined && maxWorkers.length > 0) {
     vitestArgs.push(`--maxWorkers=${maxWorkers}`);
   }
-  vitestArgs.push("packages/testing/core/", "fixtures/testing/");
+  vitestArgs.push(...TESTING_PACKAGE_DIRECTORIES, "fixtures/testing/");
 
   return [
     {
@@ -40,7 +50,7 @@ export function testingSourceSteps(root = REPOSITORY_ROOT, env = process.env) {
       args: [
         PRETTIER,
         "--check",
-        "packages/testing/core/",
+        ...TESTING_PACKAGE_DIRECTORIES,
         "fixtures/testing/",
         "scripts/testing/",
         "scripts/release/",
@@ -56,7 +66,7 @@ export function testingSourceSteps(root = REPOSITORY_ROOT, env = process.env) {
     },
     {
       id: "eslint-testing",
-      args: [ESLINT, "packages/testing/core/", "fixtures/testing/", "scripts/testing/", "scripts/release/"],
+      args: [ESLINT, ...TESTING_PACKAGE_DIRECTORIES, "fixtures/testing/", "scripts/testing/", "scripts/release/"],
     },
     {
       id: "docs",

@@ -1,6 +1,10 @@
+import type { TestingManifest } from "./testing-manifest.js";
+
 export type TestingHotspotsRequest = {
   readonly workspaceRoot: string;
   readonly manifestPath?: string;
+  /** Zero-config mode: an inline manifest sent instead of a manifest file. */
+  readonly manifest?: TestingManifest;
   readonly limit?: number;
   readonly minProjects?: number;
   readonly barrelsOnly?: boolean;

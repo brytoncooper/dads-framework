@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import process from "node:process";
 import { resolve } from "node:path";
@@ -7,7 +7,7 @@ export type NativeLibc = "glibc" | "musl" | "unknown" | "not-applicable";
 
 type NativePackageDefinition = {
   readonly packageName: string;
-  readonly libc?: "glibc";
+  readonly libc?: "glibc" | "musl";
 };
 
 const nativePackages: Readonly<Record<string, NativePackageDefinition>> = {
@@ -19,9 +19,17 @@ const nativePackages: Readonly<Record<string, NativePackageDefinition>> = {
     packageName: "@dads-framework/testing-native-linux-arm64-gnu",
     libc: "glibc",
   },
+  "linux/arm64/musl": {
+    packageName: "@dads-framework/testing-native-linux-arm64-musl",
+    libc: "musl",
+  },
   "linux/x64/glibc": {
     packageName: "@dads-framework/testing-native-linux-x64-gnu",
     libc: "glibc",
+  },
+  "linux/x64/musl": {
+    packageName: "@dads-framework/testing-native-linux-x64-musl",
+    libc: "musl",
   },
   "win32/x64": { packageName: "@dads-framework/testing-native-win32-x64" },
 };
@@ -116,18 +124,77 @@ function resolutionDetail(error: unknown): string {
   return error instanceof Error && error.message.length > 0 ? ` (${error.message})` : "";
 }
 
+/**
+ * The host facts libc detection reads, injectable so each branch is provable
+ * without a Linux host of that flavour.
+ */
+export type NativeLibcProbes = {
+  /** Returns Node's diagnostic report; may throw when reports are unavailable. */
+  readonly readReport?: () => unknown;
+  /** Lists the entries of a directory; may throw when it does not exist. */
+  readonly listDirectory?: (path: string) => readonly string[];
+};
+
+/**
+ * Linux libc is read in order of trust: the report's glibc runtime version,
+ * then the shared objects the running Node loaded, and only then the musl
+ * loader on disk. A glibc host can carry a musl toolchain with that loader
+ * installed, so the filesystem never overrides a glibc report.
+ */
 export function detectNativeLibc(platform: string = process.platform): NativeLibc {
+  return detectNativeLibcWith(platform, {});
+}
+
+/** {@link detectNativeLibc} over injected host probes; internal to the package. */
+export function detectNativeLibcWith(platform: string, probes: NativeLibcProbes): NativeLibc {
   if (platform !== "linux") return "not-applicable";
-  try {
-    const report: unknown = process.report.getReport();
-    const header = isKeyedObject(report) ? report["header"] : undefined;
-    if (isKeyedObject(header) && typeof header["glibcVersionRuntime"] === "string") {
-      return "glibc";
-    }
-  } catch {
-    // An unavailable diagnostic report is represented as unknown below.
-  }
+  const report = readDiagnosticReport(probes.readReport ?? defaultReadReport);
+  if (reportsGlibcRuntime(report)) return "glibc";
+  if (reportsMuslSharedObject(report)) return "musl";
+  if (hasMuslLoader(probes.listDirectory ?? defaultListDirectory)) return "musl";
   return "unknown";
+}
+
+function readDiagnosticReport(readReport: () => unknown): unknown {
+  try {
+    return readReport();
+  } catch {
+    // An unavailable diagnostic report leaves the filesystem check to decide.
+    return undefined;
+  }
+}
+
+function reportsGlibcRuntime(report: unknown): boolean {
+  const header = isKeyedObject(report) ? report["header"] : undefined;
+  return isKeyedObject(header) && typeof header["glibcVersionRuntime"] === "string";
+}
+
+function reportsMuslSharedObject(report: unknown): boolean {
+  const sharedObjects = isKeyedObject(report) ? report["sharedObjects"] : undefined;
+  if (!Array.isArray(sharedObjects)) return false;
+  return sharedObjects.some((path: unknown) => typeof path === "string" && isMuslLibraryPath(path));
+}
+
+/** Matches the musl loader (`ld-musl-x86_64.so.1`) and Alpine's `libc.musl-*` alias. */
+function isMuslLibraryPath(path: string): boolean {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name.startsWith("ld-musl-") || name.startsWith("libc.musl-");
+}
+
+function hasMuslLoader(listDirectory: (path: string) => readonly string[]): boolean {
+  try {
+    return listDirectory("/lib").some((entry) => entry.startsWith("ld-musl-") && entry.endsWith(".so.1"));
+  } catch {
+    return false;
+  }
+}
+
+function defaultReadReport(): unknown {
+  return process.report.getReport();
+}
+
+function defaultListDirectory(path: string): readonly string[] {
+  return readdirSync(path);
 }
 
 function nativePackageDefinitionForPlatform(
@@ -139,13 +206,13 @@ function nativePackageDefinitionForPlatform(
   const definition = nativePackages[key];
   if (definition !== undefined) return definition;
 
-  if (platform === "linux" && libc !== "glibc") {
+  if (platform === "linux" && libc !== "glibc" && libc !== "musl") {
     throw new Error(
-      `Dads Testing does not provide a native package for Linux ${architecture} with libc ${libc}; the supported Linux runtime is glibc.`,
+      `Dads Testing does not provide a native package for Linux ${architecture} with libc ${libc}; the supported Linux runtimes are glibc and musl.`,
     );
   }
   throw new Error(
-    `Dads Testing does not provide a native package for platform ${platform} and architecture ${architecture}. Supported targets are darwin/arm64, darwin/x64, linux/arm64/glibc, linux/x64/glibc, and win32/x64.`,
+    `Dads Testing does not provide a native package for platform ${platform} and architecture ${architecture}. Supported targets are darwin/arm64, darwin/x64, linux/arm64/glibc, linux/arm64/musl, linux/x64/glibc, linux/x64/musl, and win32/x64.`,
   );
 }
 

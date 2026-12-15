@@ -4,7 +4,6 @@ import { parseOptionalNonNegativeInt } from "../cli-arguments.js";
 import type { OptionSpecification } from "../cli-arguments.js";
 import { writeCommandSuccess } from "../cli-output.js";
 import type { DadTestCliIo, DadTestCommand } from "../dad-test-cli.js";
-import { diagnoseNativeNxTesting } from "../nx/nx-native-workspace.js";
 import { diagnoseTesting } from "../testing-api.js";
 import type {
   TestingCouplingHotspot,
@@ -30,9 +29,9 @@ const diagnoseOptions: readonly OptionSpecification[] = [
  * without requiring a Git diff, reporting widening culprits, coupling hotspots,
  * fallback traps, and safety-tiered remediation guidance.
  *
- * When invoked in an Nx workspace without a `dads.testing.json`, it runs
- * diagnosis directly through the native Nx adapter so the quickstart works
- * with zero hand-authored manifest.
+ * When invoked in an Nx workspace without a `dads.testing.json`, it refuses
+ * and points at `dad-test-nx diagnose` from `@dads-framework/testing-nx`,
+ * which diagnoses the live Nx project graph with no hand-authored manifest.
  *
  * With `--fix` (and optional `--dry-run`), it computes and applies safe
  * manifest remediations to `dads.testing.json` after validating with `plan`.
@@ -49,7 +48,7 @@ export const diagnoseCommand: DadTestCommand = {
     const maxWorkspace = resolveMaxWorkspaceThreshold(parsed);
     const maxUnowned = parseOptionalNonNegativeInt(parsed.values.get("--max-unowned-files"), "--max-unowned-files");
     if (fix) resolveFixableManifestPath(io.cwd, manifestPath);
-    const diagnosis = await runDiagnosis(io.cwd, manifestPath, io.nativeBinary, fix);
+    const diagnosis = await runDiagnosis(io.cwd, manifestPath, io.nativeBinary);
     const fixResult = fix
       ? await applyDiagnoseFixes({
           workspaceRoot: io.cwd,
@@ -145,14 +144,11 @@ async function runDiagnosis(
   workspaceRoot: string,
   manifestPath: string | undefined,
   nativeBinary: string | undefined,
-  requireManifest: boolean,
 ): Promise<TestingDiagnoseResult> {
-  if (!requireManifest && shouldDiagnoseViaNx(workspaceRoot, manifestPath)) {
-    const nxResult = await diagnoseNativeNxTesting({
-      workspaceRoot,
-      ...(nativeBinary === undefined ? {} : { nativeBinary }),
-    });
-    return nxResult.diagnose;
+  if (isNxWorkspaceWithoutManifest(workspaceRoot, manifestPath)) {
+    throw new Error(
+      `Nx workspace detected and no ${defaultTestingManifestFileName} found. Install @dads-framework/testing-nx and run 'dad-test-nx diagnose' to diagnose the live Nx project graph, or pass --manifest <path>.`,
+    );
   }
   try {
     return await diagnoseTesting({
@@ -165,7 +161,7 @@ async function runDiagnosis(
   }
 }
 
-function shouldDiagnoseViaNx(workspaceRoot: string, manifestPath: string | undefined): boolean {
+function isNxWorkspaceWithoutManifest(workspaceRoot: string, manifestPath: string | undefined): boolean {
   return (
     manifestPath === undefined &&
     !existsSync(join(workspaceRoot, defaultTestingManifestFileName)) &&
@@ -180,7 +176,7 @@ export function enrichMissingManifestError(error: unknown, manifestPath: string 
     /Unable to resolve manifestPath|No such file or directory/i.test(error.message)
   ) {
     return new Error(
-      `No ${defaultTestingManifestFileName} found. Run 'dad-test init' to generate one, pass --manifest <path>, or use 'dad-test-nx diagnose' in an Nx workspace.`,
+      `No ${defaultTestingManifestFileName} found. Run 'dad-test init' to generate one, pass --manifest <path>, or use 'dad-test-nx diagnose' (from @dads-framework/testing-nx) in an Nx workspace.`,
       { cause: error },
     );
   }

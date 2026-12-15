@@ -7,6 +7,7 @@
     clippy::too_many_lines
 )]
 mod discover_vitest_tiers;
+mod git_ignored_paths;
 mod graph_analysis_need;
 mod graph_widening;
 mod planning;

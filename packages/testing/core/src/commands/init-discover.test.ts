@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDadTestCli, type DadTestCliIo } from "../dad-test-cli.js";
 import {
@@ -194,6 +196,49 @@ describe("dad-test init --discover", () => {
     ).toEqual({ executable: "npx", args: ["nx", "run", "{project}:lint"] });
   });
 
+  it("ignores gitignored scratch folders holding malformed or duplicate manifests", async () => {
+    const workspaceRoot = makeGitWorkspace({
+      ".gitignore": ".task-artifacts/\n",
+      "package.json": JSON.stringify({ name: "nx-mono", devDependencies: { vitest: "^4.0.0" } }),
+      "nx.json": "{}\n",
+      "libs/core/project.json": JSON.stringify({ name: "core", targets: { test: {} } }),
+      ".task-artifacts/run-1/hmi-vscode/project.json": "{ not json",
+      ".task-artifacts/run-1/hmi-vscode/package.json": '{ "name": ',
+      ".task-artifacts/run-1/hmi-vscode/libs/core/project.json": JSON.stringify({
+        name: "core",
+        targets: { test: {} },
+      }),
+    });
+
+    const structural = await initDiscoverManifest({ workspaceRoot, resolveNativeBinary: () => undefined });
+    expect(structural.validation).toEqual({ method: "structural", ok: true, projectCount: 1, taskCount: 1 });
+    expect(structural.manifest.workspace.discover.projectFiles).toEqual(["libs/*/project.json"]);
+
+    // With the native engine built, its own discovery walk must skip the scratch folder too.
+    const nativeBinary = findLocalNativeBinary();
+    if (nativeBinary === undefined) return;
+    const native = await initDiscoverManifest({ workspaceRoot, force: true, resolveNativeBinary: () => nativeBinary });
+    expect(native.validation).toMatchObject({ method: "native", ok: true, projectCount: 1 });
+  });
+
+  it("keeps default init away from gitignored workspace packages", async () => {
+    const workspaceRoot = makeGitWorkspace({
+      ".gitignore": "packages/scratch-*/\n",
+      "package.json": JSON.stringify({ name: "acme", workspaces: ["packages/*"] }),
+      "package-lock.json": "{}",
+      "packages/core/package.json": JSON.stringify({ name: "@acme/core", scripts: { test: "node --test" } }),
+      "packages/scratch-copy/package.json": JSON.stringify({ name: "@acme/core", scripts: { test: "node --test" } }),
+      "packages/scratch-broken/package.json": "{ not json",
+    });
+    const harness = createHarness(workspaceRoot);
+
+    expect(await runDadTestCli(["init"], harness.io)).toBe(0);
+    expect(harness.stderr()).toBe("");
+    const written = readFileSync(join(workspaceRoot, "dads.testing.json"), "utf8");
+    expect(written).toContain("packages/core");
+    expect(written).not.toContain("scratch");
+  });
+
   it("translates pnpm-workspace.yaml negations into excludeRoots and emits --json envelope", async () => {
     const workspaceRoot = makeWorkspace({
       "package.json": JSON.stringify({ name: "pnpm-mono" }),
@@ -283,6 +328,27 @@ function makeWorkspace(files: Readonly<Record<string, string>>): string {
     writeFileSync(target, contents, "utf8");
   }
   return directory;
+}
+
+function makeGitWorkspace(files: Readonly<Record<string, string>>): string {
+  const directory = makeWorkspace({});
+  execFileSync("git", ["init", "-q"], { cwd: directory, stdio: "ignore" });
+  for (const [relativePath, contents] of Object.entries(files)) {
+    const target = join(directory, relativePath);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, contents, "utf8");
+  }
+  return directory;
+}
+
+/** The workspace's own `dad-test` build, when `cargo build` has produced one. */
+function findLocalNativeBinary(): string | undefined {
+  const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../..");
+  for (const profile of ["release", "debug"]) {
+    const candidate = join(repositoryRoot, "target", profile, "dad-test");
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
 }
 
 function makeTemporaryDirectory(): string {

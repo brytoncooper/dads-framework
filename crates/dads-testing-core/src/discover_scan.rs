@@ -2,6 +2,7 @@
 //! declarative `workspace.discover` manifests.
 
 use crate::execute::{TestingError, message};
+use crate::git::git_ignored_paths;
 use crate::scope::path_matches_impact;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -39,6 +40,7 @@ pub(crate) fn discover_projects(
     walk_matching_files(workspace_root, "", project_files, &mut matched_files)?;
     matched_files.sort();
     matched_files.dedup();
+    drop_gitignored_files(workspace_root, &mut matched_files);
 
     let mut projects = Vec::new();
     for rel_file in matched_files {
@@ -58,6 +60,15 @@ pub(crate) fn discover_projects(
             .then_with(|| left.root.cmp(&right.root))
     });
     Ok(projects)
+}
+
+/// Untracked scratch folders (agent artifacts, local clones) that Git ignores can hold malformed
+/// or duplicate manifests; they can never reach a diff, so they never become projects. Outside a
+/// Git repository nothing is dropped and the walk relies on `IGNORED_DIRS` alone.
+fn drop_gitignored_files(workspace_root: &Path, matched_files: &mut Vec<String>) {
+    if let Some(ignored) = git_ignored_paths(workspace_root, matched_files) {
+        matched_files.retain(|file| !ignored.contains(file));
+    }
 }
 
 fn walk_matching_files(

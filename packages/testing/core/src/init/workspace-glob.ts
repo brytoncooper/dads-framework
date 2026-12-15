@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
+import { withoutGitignoredFiles } from "./gitignored-files.js";
 
 /**
  * The subset of workspace globbing that `dad-test init` supports: literal
@@ -40,14 +41,21 @@ export function compileWorkspaceGlob(pattern: string): CompiledWorkspaceGlob {
 /**
  * Returns every workspace-relative directory that holds a `package.json` and is
  * selected by the patterns, sorted. Patterns are applied in order, so a later
- * negation removes what an earlier pattern selected.
+ * negation removes what an earlier pattern selected. A `package.json` that Git
+ * ignores (an untracked scratch folder) never selects its directory.
  */
 export function expandWorkspaceGlobs(workspaceRoot: string, patterns: readonly string[]): readonly string[] {
   const globs = patterns.map((pattern) => compileWorkspaceGlob(pattern));
   const depth = searchDepthForPatterns(patterns);
   if (depth === 0) return [];
-  const candidates = collectPackageDirectories(workspaceRoot, "", depth);
-  return candidates.filter((directory) => isSelected(globs, directory)).sort();
+  const selected = collectPackageDirectories(workspaceRoot, "", depth).filter((directory) =>
+    isSelected(globs, directory),
+  );
+  const manifests = withoutGitignoredFiles(
+    workspaceRoot,
+    selected.map((directory) => `${directory}/package.json`),
+  );
+  return manifests.map((manifest) => manifest.slice(0, -"/package.json".length)).sort();
 }
 
 /**

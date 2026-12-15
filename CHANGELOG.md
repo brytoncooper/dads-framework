@@ -4,7 +4,9 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [@dads-framework/testing 0.10.0] - 2026-12-15
+
+Independent testing release of `@dads-framework/testing`, its five companion packages (`@dads-framework/path-aliases`, `@dads-framework/testing-dst`, `@dads-framework/testing-esbuild`, `@dads-framework/testing-eslint`, `@dads-framework/testing-nx`), and its seven `@dads-framework/testing-native-*` packages (framework packages remain at `0.6.8`).
 
 ### Changed
 

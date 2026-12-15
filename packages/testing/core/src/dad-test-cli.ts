@@ -34,6 +34,11 @@ const usage =
   [
     "Usage: dad-test <plan|run|audit|explain|diagnose|doctor|hotspots|init|expand|check-boundaries> [options] [--json]",
     "",
+    "Start here:",
+    "  dad-test explain --why <task>   Why a task ran or was skipped, with path:line:col evidence",
+    "  dad-test hotspots               The files and barrels that widen the most tasks",
+    "  dad-test run --verify-shadow    Prove zero false skips against your existing CI before cutting over",
+    "",
     "Commands:",
     "  plan              Compute affected tasks without running them (--base, --head, --all, --only, --task, --kind, --target, --project, --exclude, --shard, --weights, --enforce-declared-reads, --no-enforce-declared-reads, --manifest)",
     "  run               Execute affected tasks (--base, --head, --all, --only, --task, --kind, --target, --project, --exclude, --shard, --weights, --plan-file, --jobs, --cache, --cache-dir, --remote-cache, --enforce-declared-reads, --no-enforce-declared-reads, --verify-shadow, --fail-on-shadow-escape, --stream, --report)",

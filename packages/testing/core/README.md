@@ -11,10 +11,40 @@ the proof runs out he widens out loud, with a reason and a line number.
 
 ## Try it
 
-Use Node.js 22 or newer and Git. The npm install below is for the public
-release and includes the [matching native runtime](#native-packages). For a
-source checkout, first run the following from its root, then skip the
-`npm install` line in the example.
+Thirty seconds, in any npm, pnpm, or Yarn workspace on Node.js 22 or newer
+with Git:
+
+```sh
+npm install --save-dev @dads-framework/testing
+npx dad-test init --discover   # writes dads.testing.json from your workspace
+npx dad-test explain           # RUN or SKIP for every task, with the reason
+npx dad-test run               # runs only what the change requires
+```
+
+`run` ends with three lines you can paste into a pull request:
+
+```text
+Ran 3/12 tasks · Skipped 9 (proven)
+Widening: none (100% proven skips)
+Next: dad-test explain --why <task> · dad-test hotspots · dad-test run --verify-shadow
+```
+
+When a task was widened, the second line names the culprit instead, with
+`path:line:col`, so you know which import to fix. Pass `--weights` with
+recorded `durationMs` per project and the first line adds `Saved ~Xm` for
+the projects it skipped outright; without recorded durations it claims no
+time saved at all.
+
+> **Drop Nx in 2 minutes.** `npx dad-test-nx run --base origin/main --targets test`
+> plans and runs your existing Nx targets in place, with no manifest to write.
+> When you are ready to leave Nx, `npx dad-test-import-nx . --sha "$(git rev-parse HEAD)"`
+> converts a clean, committed Nx workspace's `nx:run-commands` targets into a
+> standalone `dads.testing.json`. The
+> [Nx adapter and import guide](nx/README.md) covers both.
+
+The npm install is for the public release and includes the
+[matching native runtime](#native-packages). From a source checkout, run the
+following at its root instead of installing:
 
 ```sh
 npm ci
@@ -24,7 +54,50 @@ export DADS_TEST_NATIVE_BINARY="$PWD/target/debug/dad-test"
 export PATH="$PWD/node_modules/.bin:$PATH"
 ```
 
-Run the example in an empty directory.
+## Three commands to trust it
+
+### Why did this run? `dad-test explain --why`
+
+Every decision has a reason you can read, ending in a fix you can apply:
+
+```text
+$ npx dad-test explain --why core:test
+why core:test: RUN (graph-uncertainty-project-fallback, widened=yes)
+  chain: changed packages/core/src/loader.ts:12:4 -> issue nonliteral-dynamic-import -> core:test (widened 1 task)
+  fix: add "packages/core/src/loader.ts": ["packages/core"] to workspace.dynamicImportScopes in dads.testing.json (or run npx dad-test diagnose --fix)
+```
+
+### What widens the most? `dad-test hotspots`
+
+The files and barrel re-exports with the biggest blast radius, before any
+change touches them:
+
+```text
+$ npx dad-test hotspots --limit 1
+hotspots: 1 file (1 barrel) across 6 projects (limit 1, min-projects >= 1)
+  PROJECTS  FILES  IMPORTERS  BARREL  PROJECT  PATH
+         6    214         31  yes     shared   packages/shared/src/index.ts
+```
+
+### Safe to cut over? `dad-test run --verify-shadow`
+
+Prove zero false skips against your existing CI before cutting over. The
+shadow pass re-runs every proven skip uncached, after the real run, and says
+whether any of them would have failed:
+
+```text
+$ npx dad-test run --verify-shadow
+Shadow verify: 9/9 proven skips re-ran clean · 0 escaped · 0 undeclared reads · reduction 75.0%
+Verdict: zero false skips — safe to cut over.
+```
+
+Add `--fail-on-shadow-escape` to make an escape fail the build.
+
+## Full example
+
+This example writes a two-project manifest by hand, so you can see what
+`init --discover` would otherwise generate. Run it in an empty directory; from
+a source checkout, skip its `npm install` line.
 
 ```sh
 npm init -y
@@ -129,7 +202,13 @@ files, catch-all `*` edits, or any change outside `compilerOptions.paths`.
 `dad-test run` selects the same way and then executes the selected tasks as a
 dependency-aware DAG, four workers at a time by default; `--jobs` sets a
 different positive limit. Independent tasks keep going after another task
-fails; dependents of a failed or blocked prerequisite are blocked. Passing `--stream` (enabled automatically in non-`--json` human mode, which
+fails; dependents of a failed or blocked prerequisite are blocked. Without `--json`,
+`run` ends with the three-line summary shown under [Try it](#try-it): ran and
+proven-skipped counts (plus cached, failed, and blocked when nonzero), the top
+widening issue with its `path:line:col`, and the next commands to reach for.
+The summary adds `Saved ~Xm` only when `--weights` is a nested file with
+recorded `durationMs`, and only for projects whose every task was skipped;
+flat weights are relative shard weights, never durations. Passing `--stream` (enabled automatically in non-`--json` human mode, which
 streams live `START` / `CACHED` / `PASS` / `FAIL` lines plus failing output to
 `stderr` and prints a concise summary instead of a raw JSON dump) streams live
 task progress to `stderr` while keeping `stdout` clean for the JSON envelope. By default every selected task executes
@@ -156,7 +235,8 @@ never caches its receipt, and lists every missing path with its callsite and
 remediation in one run. Passing `--verify-shadow` executes every task skipped as
 `skip-proven-unaffected` in a fresh uncached shadow pass and emits a structured
 trust receipt (`skipped`, `verifiedSkipped`, `escapedFailures`,
-`undeclaredReads`, `reductionRatio`); add `--fail-on-shadow-escape` to exit
+`undeclaredReads`, `reductionRatio`), printed without `--json` as a counts
+line and a cut-over verdict; add `--fail-on-shadow-escape` to exit
 non-zero if any skipped task fails.
 
 `dad-test audit` executes test tasks with the runtime file-read guard in

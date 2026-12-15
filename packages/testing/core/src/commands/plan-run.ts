@@ -13,6 +13,7 @@ import type { TestingReport } from "../testing-report.js";
 import { writeFilesAtomically } from "../write-files-atomically.js";
 import { manifestRequestFields, readCommandManifest, resolveCommandManifest } from "./command-manifest.js";
 import type { CommandManifest } from "./command-manifest.js";
+import { renderRunSummary } from "./run-summary.js";
 import { renderShadowVerification, runShadowVerification } from "./verify-shadow.js";
 
 /** `plan` and `run` select the same scope, so they accept the same options. */
@@ -74,7 +75,10 @@ export const runCommand: DadTestCommand = {
       ? await runShadowVerification(request, result, { strict: failOnShadowEscape, ...streamOptions })
       : undefined;
     const report = await buildReportIfRequested(parsed, io, source, result.plan, result.run);
-    emitRunOutput(io, json, result, report, shadow);
+    const weightsPath = parsed.values.get("--weights");
+    const recordedDurations =
+      json || weightsPath === undefined ? {} : readRecordedProjectDurations(io.cwd, weightsPath);
+    emitRunOutput(io, json, result, report, shadow, recordedDurations);
     writeReportWrittenLine(parsed, io, json, report);
     return resolveRunExitCode(result.run.exitCode, failOnShadowEscape, shadow);
   },
@@ -100,6 +104,7 @@ function emitRunOutput(
   result: { readonly plan: TestingPlanResult; readonly run: TestingRunResult },
   report: TestingReport | undefined,
   shadow: Awaited<ReturnType<typeof runShadowVerification>> | undefined,
+  recordedDurations: Readonly<Record<string, number>>,
 ): void {
   if (json) {
     const payload =
@@ -114,7 +119,7 @@ function emitRunOutput(
     writeCommandSuccess(io, true, "run", payload);
     return;
   }
-  writeHumanRunSummary(io, result.plan, result.run);
+  io.stdout(renderRunSummary(result.plan, result.run, recordedDurations));
   if (shadow !== undefined) {
     io.stdout(renderShadowVerification(shadow));
   }
@@ -128,13 +133,6 @@ function resolveRunExitCode(
   if (primaryExitCode !== 0) return primaryExitCode;
   if (failOnShadowEscape && shadow !== undefined && shadow.escapedFailures.length > 0) return 1;
   return 0;
-}
-
-function writeHumanRunSummary(io: DadTestCliIo, plan: TestingPlanResult, run: TestingRunResult): void {
-  const cached = run.counts.cached ?? 0;
-  io.stdout(
-    `run completed. ${String(run.counts.executed)} executed (${String(cached)} cached), ${String(run.counts.failed)} failed, ${String(run.counts.blocked)} blocked, ${String(plan.counts.skipProvenUnaffected)} skipped. Use --json for the versioned machine-readable result.\n`,
-  );
 }
 
 /**
@@ -258,6 +256,26 @@ function loadShardWeightsFile(cwd: string, weightsPath: string): Readonly<Record
     return parseNestedProjectWeights(nestedProjects, weightsPath);
   }
   return parseFlatWeights(raw, weightsPath);
+}
+
+/**
+ * The measured project durations a `--weights` file records as `durationMs`.
+ * Flat weights and bare numbers are relative shard weights, not durations, so
+ * they never feed the human "Saved" figure. The file was already validated by
+ * `loadShardWeightsFile` when the request was built.
+ */
+function readRecordedProjectDurations(cwd: string, weightsPath: string): Readonly<Record<string, number>> {
+  const raw: unknown = JSON.parse(readFileSync(resolve(cwd, weightsPath), "utf8"));
+  const projects = isRecord(raw) ? raw["projects"] : undefined;
+  if (!isRecord(projects)) return {};
+  const durations: Record<string, number> = {};
+  for (const [project, entry] of Object.entries(projects)) {
+    const durationMs = isRecord(entry) ? entry["durationMs"] : undefined;
+    if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0) {
+      durations[project] = durationMs;
+    }
+  }
+  return durations;
 }
 
 function parseNestedProjectWeights(

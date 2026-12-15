@@ -137,6 +137,13 @@ describe("dad-test command line", () => {
     ]) {
       expect(usage).toContain(operation);
     }
+    const startHere = usage.indexOf("Start here:");
+    expect(startHere).toBeGreaterThan(-1);
+    expect(startHere).toBeLessThan(usage.indexOf("Commands:"));
+    for (const headline of ["dad-test explain --why <task>", "dad-test hotspots", "dad-test run --verify-shadow"]) {
+      expect(usage.indexOf(headline)).toBeGreaterThan(startHere);
+      expect(usage.indexOf(headline)).toBeLessThan(usage.indexOf("Commands:"));
+    }
     expect(harness.stderr()).toBe("");
   });
 

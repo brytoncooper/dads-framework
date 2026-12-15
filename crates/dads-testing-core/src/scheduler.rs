@@ -6,6 +6,7 @@ mod audit_per_file_plan;
 mod batch;
 mod cache_ops;
 mod dispatch;
+mod executor;
 mod progress;
 mod read_guard;
 mod read_guard_allowlist;
@@ -20,6 +21,10 @@ mod worker;
 #[cfg(test)]
 pub(crate) use stream::write_finish;
 
+pub use executor::{
+    AttributedBatchMember, AttributedBatchOutcome, AttributedBatchRequest, ExecutedTask,
+    LocalProcessExecutor, LocalReadGuard, TaskCommand, TaskExecutionRequest, TaskExecutor,
+};
 pub(crate) use read_guard::should_guard_task;
 pub(crate) use read_guard_allowlist::AllowlistBuilder;
 
@@ -30,7 +35,7 @@ use crate::protocol::{PlanResult, ReadGuardMode, RunResult, TaskRunResult};
 use crate::receipts::{TaskReceiptEntry, TaskReceiptStore};
 use batch::pack_work_units;
 use cache_ops::{prepare_tasks, serve_cached_receipts, spawn_upload_pool};
-use dispatch::{WorkerCompletion, WorkerOutcome, dispatch_units};
+use dispatch::{WorkerCompletion, WorkerOutcome, WorkerPool, dispatch_units};
 use progress::{PreparedTask, RunProgress, TaskStatus, count_outcomes, partition_pending};
 use read_guard::ReadGuardSession;
 use results::worker_panic_result;
@@ -50,11 +55,13 @@ pub(crate) struct RunOptions<'a> {
     pub(crate) read_guard_hook_path: Option<&'a str>,
     pub(crate) workspace_root_raw: &'a Path,
     pub(crate) audit_per_file: bool,
+    /// Runs each dispatched unit; `LocalProcessExecutor` unless a caller plugs in another.
+    pub(crate) executor: &'a dyn TaskExecutor,
 }
 
-struct LoopState {
+struct LoopState<'scope> {
     progress: RunProgress,
-    workers: BTreeMap<usize, thread::JoinHandle<()>>,
+    workers: BTreeMap<usize, thread::ScopedJoinHandle<'scope, ()>>,
     next_worker_id: usize,
     isolated_single: BTreeSet<usize>,
     checked_cache: Vec<bool>,
@@ -127,7 +134,11 @@ pub(super) fn run_plan_once(
             stream_enabled: options.stream_enabled,
             read_guard,
         };
-        let outcome = run_scheduler_loop(&prepared, plan, &ctx);
+        let pool = WorkerPool {
+            scope,
+            executor: options.executor,
+        };
+        let outcome = run_scheduler_loop(pool, &prepared, plan, &ctx);
         drop(upload_sender);
         outcome
     })?;
@@ -135,6 +146,7 @@ pub(super) fn run_plan_once(
 }
 
 fn run_scheduler_loop(
+    pool: WorkerPool<'_, '_>,
     prepared: &[PreparedTask],
     plan: &PlanResult,
     ctx: &LoopContext<'_>,
@@ -171,7 +183,7 @@ fn run_scheduler_loop(
             &state.isolated_single,
             disable_guarded_batching,
         );
-        dispatch_units(prepared, units, ctx, &sender, &mut state);
+        dispatch_units(pool, prepared, units, ctx, &sender, &mut state);
 
         if state.workers.is_empty() {
             let unresolved = state.progress.unresolved(prepared);
@@ -201,7 +213,7 @@ fn job_limit(jobs: Option<u32>) -> Result<usize, TestingError> {
 fn isolate_batch(
     indices: &[usize],
     prepared: &[PreparedTask],
-    state: &mut LoopState,
+    state: &mut LoopState<'_>,
     stream_enabled: bool,
 ) {
     let first_id = prepared[indices[0]].id.as_str();
@@ -219,7 +231,7 @@ fn collect_finished(
     receiver: &mpsc::Receiver<WorkerCompletion>,
     prepared: &[PreparedTask],
     ctx: &LoopContext<'_>,
-    state: &mut LoopState,
+    state: &mut LoopState<'_>,
 ) -> Result<(), TestingError> {
     let completion = receiver
         .recv()

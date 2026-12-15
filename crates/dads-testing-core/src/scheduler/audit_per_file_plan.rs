@@ -22,6 +22,7 @@ pub(super) fn audit_subrun_options<'a>(options: &RunOptions<'a>) -> RunOptions<'
         read_guard_hook_path: options.read_guard_hook_path,
         workspace_root_raw: options.workspace_root_raw,
         audit_per_file: false,
+        executor: options.executor,
     }
 }
 

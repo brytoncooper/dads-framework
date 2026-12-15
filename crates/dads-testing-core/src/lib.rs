@@ -35,6 +35,7 @@ mod protocol_doctor;
 mod protocol_read_guard;
 mod protocol_run;
 pub mod receipts;
+mod request_validate;
 mod scheduler;
 mod scope;
 mod sql_impact;
@@ -50,10 +51,11 @@ pub use boundaries_config::{
     BoundariesResult, BoundaryViolation, DepConstraint, WorkspaceBoundaries,
 };
 pub use execute::{
-    execute_request, execute_request_with_graph, execute_request_with_graph_and_receipts,
-    expanded_manifest_bytes, graph_analysis_can_change_the_plan, manifest_ignore_paths,
-    manifest_project_roots, manifest_pure_factories_from_root,
-    plan_file_needs_graph_for_read_guard, request_uses_read_guard,
+    execute_request, execute_request_with_executor, execute_request_with_graph,
+    execute_request_with_graph_and_receipts, expanded_manifest_bytes,
+    graph_analysis_can_change_the_plan, manifest_ignore_paths, manifest_project_roots,
+    manifest_pure_factories_from_root, plan_file_needs_graph_for_read_guard,
+    request_uses_read_guard,
 };
 pub use protocol::{
     CouplingHotspot, DiagnoseRemediation, DiagnoseResult, DiagnoseSummary, DoctorCounts,
@@ -65,6 +67,10 @@ pub use protocol::{
     TaskShard, UndeclaredRead, WideningCulprit,
 };
 pub use receipts::{TaskReceiptEntry, TaskReceiptRequest, TaskReceiptStore};
+pub use scheduler::{
+    AttributedBatchMember, AttributedBatchOutcome, AttributedBatchRequest, ExecutedTask,
+    LocalProcessExecutor, LocalReadGuard, TaskCommand, TaskExecutionRequest, TaskExecutor,
+};
 pub use scope::{is_empty_tree_sha, path_matches_impact};
 pub use tsconfig_extends::{
     collect_project_tsconfig_extends_allowlist, collect_tsconfig_extends_chain,

@@ -1,7 +1,8 @@
 use dads_testing_core::graph::{DependencyGraph, ModuleNode};
 use dads_testing_core::{
-    NativeRequest, Operation, PROTOCOL_SCHEMA_VERSION, TaskDecision, TaskReceiptRequest,
-    TaskReceiptStore, collect_project_tsconfig_extends_allowlist, execute_request_with_graph,
+    ManifestIdentity, NativeRequest, Operation, PROTOCOL_SCHEMA_VERSION, TaskDecision,
+    TaskReceiptRequest, TaskReceiptStore, collect_project_tsconfig_extends_allowlist,
+    execute_request_with_graph,
 };
 use dads_testing_store::FileReceiptStore;
 use std::collections::BTreeMap;
@@ -95,7 +96,7 @@ fn receipt_key(
         project_roots,
         impact_paths: &empty,
         extra_files: &empty,
-        manifest_path: &manifest,
+        manifest: ManifestIdentity::File(&manifest),
         workspace_root: root,
     })
 }

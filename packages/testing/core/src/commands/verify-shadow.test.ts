@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDadTestCli, type DadTestCliIo } from "../dad-test-cli.js";
+import { writeConfiguredWorkspaceManifest } from "../test-support/native-fixture.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -221,6 +222,7 @@ function createSequencedNativeBinary(responses: readonly unknown[]): {
 } {
   const directory = mkdtempSync(join(tmpdir(), "dads-shadow-test-"));
   temporaryDirectories.push(directory);
+  writeConfiguredWorkspaceManifest(directory);
   const responsesFile = join(directory, "responses.json");
   const counterFile = join(directory, "counter.txt");
   const requestsFile = join(directory, "requests.jsonl");

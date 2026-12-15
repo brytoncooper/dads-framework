@@ -8,18 +8,19 @@ use crate::doctor::build_doctor;
 use crate::graph::DependencyGraph;
 use crate::hotspots::build_hotspots;
 use crate::manifest::{DEFAULT_MANIFEST_PATH, TestingManifest, load_manifest, validate_manifest};
+use crate::manifest_source::{load_declared_manifest, request_declares_manifest};
 use crate::plan::{PlanFilters, build_plan};
 use crate::plan_file::{load_plan_file, plan_file_missing_read_guard_allowlists};
 use crate::protocol::{
     NativeRequest, NativeResponse, Operation, OperationResult, PROTOCOL_SCHEMA_VERSION, PlanCounts,
     PlanResult, ReadGuardMode, ResolvedScope,
 };
-use crate::receipts::TaskReceiptStore;
+use crate::receipts::{ManifestIdentity, TaskReceiptStore};
 use crate::request_validate::validate_request;
 use crate::scheduler::{self, LocalProcessExecutor, TaskExecutor};
 use crate::scope::{absolute_existing_directory, resolve_existing_inside, resolve_scope};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -193,7 +194,7 @@ fn execute(
     if request.operation == Operation::CheckBoundaries {
         return execute_check_boundaries(&request, graph);
     }
-    let (workspace_root, manifest_file, manifest) = load_declared_manifest(&request)?;
+    let (workspace_root, manifest_origin, manifest) = load_declared_manifest(&request)?;
     validate_manifest(&manifest, &workspace_root)?;
     match request.operation {
         Operation::ExpandManifest => {
@@ -223,7 +224,7 @@ fn execute(
         Operation::Plan | Operation::Run => execute_plan_or_run(
             request,
             &workspace_root,
-            &manifest_file,
+            manifest_origin.identity(),
             &manifest,
             graph,
             receipts,
@@ -235,7 +236,7 @@ fn execute(
 fn execute_plan_or_run(
     request: NativeRequest,
     workspace_root: &Path,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     manifest: &TestingManifest,
     graph: Option<&DependencyGraph>,
     receipts: Option<&dyn TaskReceiptStore>,
@@ -277,7 +278,7 @@ fn execute_plan_or_run(
         let run = scheduler::run_plan(
             manifest,
             workspace_root,
-            manifest_file,
+            manifest_identity,
             &plan,
             scheduler::RunOptions {
                 jobs: request.jobs,
@@ -368,7 +369,7 @@ fn load_optional_manifest_for_boundaries(
     request: &NativeRequest,
     workspace_root: &Path,
 ) -> Result<Option<TestingManifest>, TestingError> {
-    if request.manifest_path.is_some() || workspace_root.join(DEFAULT_MANIFEST_PATH).is_file() {
+    if request_declares_manifest(request, workspace_root) {
         let (_, _, manifest) = load_declared_manifest(request)?;
         validate_manifest(&manifest, workspace_root)?;
         return Ok(Some(manifest));
@@ -396,19 +397,4 @@ fn empty_plan_for(kind: &str) -> PlanResult {
         shard: None,
         workspace_fingerprint: None,
     }
-}
-
-/// The workspace root a request names, the manifest file path, and the expanded manifest it declares.
-fn load_declared_manifest(
-    request: &NativeRequest,
-) -> Result<(PathBuf, PathBuf, TestingManifest), TestingError> {
-    let workspace_root = absolute_existing_directory(&request.workspace_root, "workspaceRoot")?;
-    let manifest_path = request
-        .manifest_path
-        .as_deref()
-        .unwrap_or(DEFAULT_MANIFEST_PATH);
-    let manifest_file =
-        resolve_existing_inside(&workspace_root, Path::new(manifest_path), "manifestPath")?;
-    let manifest = expand_manifest(load_manifest(&manifest_file)?, &workspace_root)?;
-    Ok((workspace_root, manifest_file, manifest))
 }

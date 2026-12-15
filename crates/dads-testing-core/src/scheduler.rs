@@ -32,7 +32,7 @@ use crate::execute::{TestingError, message};
 use crate::graph::DependencyGraph;
 use crate::manifest::TestingManifest;
 use crate::protocol::{PlanResult, ReadGuardMode, RunResult, TaskRunResult};
-use crate::receipts::{TaskReceiptEntry, TaskReceiptStore};
+use crate::receipts::{ManifestIdentity, TaskReceiptEntry, TaskReceiptStore};
 use batch::pack_work_units;
 use cache_ops::{prepare_tasks, serve_cached_receipts, spawn_upload_pool};
 use dispatch::{WorkerCompletion, WorkerOutcome, WorkerPool, dispatch_units};
@@ -79,7 +79,7 @@ struct LoopContext<'a> {
 pub(crate) fn run_plan(
     manifest: &TestingManifest,
     workspace_root: &Path,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     plan: &PlanResult,
     options: RunOptions<'_>,
 ) -> Result<RunResult, TestingError> {
@@ -87,18 +87,18 @@ pub(crate) fn run_plan(
         return audit_per_file::run_plan_audit_per_file(
             manifest,
             workspace_root,
-            manifest_file,
+            manifest_identity,
             plan,
             options,
         );
     }
-    run_plan_once(manifest, workspace_root, manifest_file, plan, options)
+    run_plan_once(manifest, workspace_root, manifest_identity, plan, options)
 }
 
 pub(super) fn run_plan_once(
     manifest: &TestingManifest,
     workspace_root: &Path,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     plan: &PlanResult,
     options: RunOptions<'_>,
 ) -> Result<RunResult, TestingError> {
@@ -118,7 +118,7 @@ pub(super) fn run_plan_once(
     let prepared = prepare_tasks(
         manifest,
         workspace_root,
-        manifest_file,
+        manifest_identity,
         plan,
         options.receipts,
         options.graph,

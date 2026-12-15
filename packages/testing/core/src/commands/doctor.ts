@@ -3,6 +3,7 @@ import type { OptionSpecification } from "../cli-arguments.js";
 import { writeCommandSuccess } from "../cli-output.js";
 import type { DadTestCommand } from "../dad-test-cli.js";
 import { doctorTesting } from "../testing-api.js";
+import { manifestRequestFields, resolveCommandManifest } from "./command-manifest.js";
 import type { TestingDoctorFinding, TestingDoctorResult } from "../testing-api.js";
 
 const doctorOptions: readonly OptionSpecification[] = [
@@ -24,9 +25,10 @@ export const doctorCommand: DadTestCommand = {
       parsed.values.get("--max-workspace-uncertainties"),
       "--max-workspace-uncertainties",
     );
+    const source = resolveCommandManifest(io, manifestPath, json);
     const raw = await doctorTesting({
       workspaceRoot: io.cwd,
-      ...(manifestPath === undefined ? {} : { manifestPath }),
+      ...manifestRequestFields(source),
       ...(io.nativeBinary === undefined ? {} : { nativeBinary: io.nativeBinary }),
     });
     const result = applyDoctorThreshold(raw, maxWorkspace ?? 0);

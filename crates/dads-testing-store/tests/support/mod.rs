@@ -160,6 +160,7 @@ pub fn mod_node(path: &str, exports: &[&str], imports: &[&str]) -> ModuleNode {
     }
 }
 
+#[allow(dead_code)]
 pub fn changed_evidence(path: &str, export: &str) -> ChangedModuleEvidence {
     ChangedModuleEvidence {
         path: path.to_owned(),

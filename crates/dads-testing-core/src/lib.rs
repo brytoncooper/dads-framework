@@ -25,6 +25,7 @@ mod hotspots;
 mod lockfile_impact;
 mod lockfile_parse;
 mod manifest;
+mod manifest_source;
 mod manifest_validate;
 mod plan;
 mod plan_file;
@@ -57,6 +58,7 @@ pub use execute::{
     manifest_pure_factories_from_root, plan_file_needs_graph_for_read_guard,
     request_uses_read_guard,
 };
+pub use manifest_source::inline_manifest_bytes;
 pub use protocol::{
     CouplingHotspot, DiagnoseRemediation, DiagnoseResult, DiagnoseSummary, DoctorCounts,
     DoctorFinding, DoctorResult, FallbackTrap, HotspotFile, HotspotProject, HotspotsOptions,
@@ -66,7 +68,7 @@ pub use protocol::{
     TaskCacheInputs, TaskCause, TaskDecision, TaskOutput, TaskReadGuardAllowlist, TaskRunResult,
     TaskShard, UndeclaredRead, WideningCulprit,
 };
-pub use receipts::{TaskReceiptEntry, TaskReceiptRequest, TaskReceiptStore};
+pub use receipts::{ManifestIdentity, TaskReceiptEntry, TaskReceiptRequest, TaskReceiptStore};
 pub use scheduler::{
     AttributedBatchMember, AttributedBatchOutcome, AttributedBatchRequest, ExecutedTask,
     LocalProcessExecutor, LocalReadGuard, TaskCommand, TaskExecutionRequest, TaskExecutor,

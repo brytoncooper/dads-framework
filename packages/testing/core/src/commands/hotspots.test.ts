@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDadTestCli, type DadTestCliIo } from "../dad-test-cli.js";
-import { createFakeNativeBinary } from "../test-support/native-fixture.js";
+import { createFakeNativeBinary, writeConfiguredWorkspaceManifest } from "../test-support/native-fixture.js";
 import type { TestingHotspotsResult } from "../testing-api.js";
 import { renderHotspots } from "./hotspots.js";
 
@@ -201,6 +201,7 @@ describe("dad-test hotspots", () => {
 function makeTemporaryDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), "dads-testing-hotspots-"));
   temporaryDirectories.push(directory);
+  writeConfiguredWorkspaceManifest(directory);
   return directory;
 }
 

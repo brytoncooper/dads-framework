@@ -101,7 +101,7 @@ fn the_scheduler_refuses_a_zero_job_limit() {
     let refusal = crate::scheduler::run_plan(
         &manifest,
         &repository,
-        &manifest_file,
+        crate::receipts::ManifestIdentity::File(&manifest_file),
         &plan,
         crate::scheduler::RunOptions {
             jobs: Some(0),
@@ -122,7 +122,7 @@ fn the_scheduler_refuses_a_zero_job_limit() {
         crate::scheduler::run_plan(
             &manifest,
             &repository,
-            &manifest_file,
+            crate::receipts::ManifestIdentity::File(&manifest_file),
             &plan,
             crate::scheduler::RunOptions {
                 jobs: Some(1),

@@ -6,7 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runDadTestCli, type DadTestCliIo } from "./dad-test-cli.js";
-import { createFakeNativeBinary } from "./test-support/native-fixture.js";
+import { createFakeNativeBinary, writeConfiguredWorkspaceManifest } from "./test-support/native-fixture.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -193,6 +193,7 @@ it.skipIf(!existsSync(builtCli))(spawnTestName, spawnPublishedBin);
 function makeTemporaryDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), "dads-testing-cli-"));
   temporaryDirectories.push(directory);
+  writeConfiguredWorkspaceManifest(directory);
   return directory;
 }
 

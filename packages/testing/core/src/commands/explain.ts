@@ -4,8 +4,8 @@ import type { DadTestCommand } from "../dad-test-cli.js";
 import { explainPlan, renderPlanExplanation } from "../explain-plan.js";
 import { planTesting } from "../testing-api.js";
 import { buildFocusedTaskExplanation, renderFocusedTaskExplanation } from "./explain-causal.js";
-import { loadTestingManifestForCommand } from "./load-manifest.js";
-import { buildOperationRequest } from "./plan-run.js";
+import { readCommandManifest } from "./command-manifest.js";
+import { buildResolvedOperationRequest } from "./plan-run.js";
 
 /**
  * `explain` selects the same scope as `plan`, so it accepts the same options
@@ -35,10 +35,10 @@ export const explainCommand: DadTestCommand = {
     if (whyTaskId !== undefined && (parsed.repeated.get("--task")?.length ?? 0) > 0) {
       throw new Error("--why cannot be combined with --task; pass --why alone to inspect the real diff decision.");
     }
-    const baseRequest = buildOperationRequest(parsed, io);
+    const { request: baseRequest, source } = buildResolvedOperationRequest(parsed, io, json);
     const request = whyTaskId === undefined ? baseRequest : { ...baseRequest, taskIds: [] };
     const plan = await planTesting(request);
-    const manifest = await loadTestingManifestForCommand(io, parsed.values.get("--manifest"));
+    const manifest = await readCommandManifest(io, source);
     const explanation = explainPlan(plan, manifest);
     if (whyTaskId !== undefined) {
       const focused = buildFocusedTaskExplanation(explanation, whyTaskId, manifest);

@@ -4,6 +4,8 @@ import { writeCommandSuccess } from "../cli-output.js";
 import type { DadTestCommand } from "../dad-test-cli.js";
 import { hotspotsTesting } from "../testing-api.js";
 import type { TestingHotspotFile, TestingHotspotProject, TestingHotspotsResult } from "../testing-api.js";
+import { manifestRequestFields, resolveCommandManifest } from "./command-manifest.js";
+import type { CommandManifest } from "./command-manifest.js";
 import { enrichMissingManifestError, plural } from "./diagnose.js";
 
 const hotspotsOptions: readonly OptionSpecification[] = [
@@ -28,7 +30,8 @@ export const hotspotsCommand: DadTestCommand = {
       rawMinProjects === undefined ? undefined : readPositiveInteger(rawMinProjects, "--min-projects");
     const barrelsOnly = parsed.flags.has("--barrels-only");
 
-    const result = await runHotspots(io.cwd, manifestPath, limit, minProjects, barrelsOnly, io.nativeBinary);
+    const source = resolveCommandManifest(io, manifestPath, json);
+    const result = await runHotspots(io.cwd, source, limit, minProjects, barrelsOnly, io.nativeBinary);
     if (json) {
       writeCommandSuccess(io, json, "hotspots", result);
     } else {
@@ -40,7 +43,7 @@ export const hotspotsCommand: DadTestCommand = {
 
 async function runHotspots(
   workspaceRoot: string,
-  manifestPath: string | undefined,
+  source: CommandManifest,
   limit: number | undefined,
   minProjects: number | undefined,
   barrelsOnly: boolean,
@@ -49,14 +52,14 @@ async function runHotspots(
   try {
     return await hotspotsTesting({
       workspaceRoot,
-      ...(manifestPath === undefined ? {} : { manifestPath }),
+      ...manifestRequestFields(source),
       ...(limit === undefined ? {} : { limit }),
       ...(minProjects === undefined ? {} : { minProjects }),
       ...(barrelsOnly ? { barrelsOnly: true } : {}),
       ...(nativeBinary === undefined ? {} : { nativeBinary }),
     });
   } catch (error: unknown) {
-    throw enrichMissingManifestError(error, manifestPath);
+    throw enrichMissingManifestError(error, source.kind === "file" ? source.manifestPath : undefined);
   }
 }
 

@@ -11,7 +11,7 @@ use crate::execute::{TestingError, message};
 use crate::graph::DependencyGraph;
 use crate::manifest::{DeclaredTask, TaskExecution, TestingManifest};
 use crate::protocol::{PlanResult, TaskCacheInputs};
-use crate::receipts::{TaskReceiptEntry, TaskReceiptStore};
+use crate::receipts::{ManifestIdentity, TaskReceiptEntry, TaskReceiptStore};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
@@ -56,7 +56,7 @@ struct KeyInput<'a> {
 pub(super) fn prepare_tasks(
     manifest: &TestingManifest,
     workspace_root: &Path,
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     plan: &PlanResult,
     receipts: Option<&dyn TaskReceiptStore>,
     graph: Option<&DependencyGraph>,
@@ -135,7 +135,7 @@ pub(super) fn prepare_tasks(
             },
         )
         .collect();
-    let keys = compute_keys_parallel(receipts, &key_inputs, manifest_file, workspace_root);
+    let keys = compute_keys_parallel(receipts, &key_inputs, manifest_identity, workspace_root);
     Ok(staged
         .into_iter()
         .zip(keys)
@@ -160,7 +160,7 @@ pub(super) fn prepare_tasks(
 fn compute_keys_parallel(
     receipts: Option<&dyn TaskReceiptStore>,
     inputs: &[KeyInput<'_>],
-    manifest_file: &Path,
+    manifest_identity: ManifestIdentity<'_>,
     workspace_root: &Path,
 ) -> Vec<Option<String>> {
     let Some(store) = receipts else {
@@ -178,7 +178,7 @@ fn compute_keys_parallel(
                         item.execution,
                         item.selected_files,
                         item.cache_inputs,
-                        manifest_file,
+                        manifest_identity,
                         workspace_root,
                     )
                 } else {
@@ -204,7 +204,7 @@ fn compute_keys_parallel(
                             item.execution,
                             item.selected_files,
                             item.cache_inputs,
-                            manifest_file,
+                            manifest_identity,
                             workspace_root,
                         )
                     } else {

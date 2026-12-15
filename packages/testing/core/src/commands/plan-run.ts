@@ -11,7 +11,8 @@ import type { TestingOperationRequest, TestingPlanResult, TestingRunResult, Test
 import { buildTestingReport } from "../testing-report.js";
 import type { TestingReport } from "../testing-report.js";
 import { writeFilesAtomically } from "../write-files-atomically.js";
-import { loadTestingManifestForCommand } from "./load-manifest.js";
+import { manifestRequestFields, readCommandManifest, resolveCommandManifest } from "./command-manifest.js";
+import type { CommandManifest } from "./command-manifest.js";
 import { renderShadowVerification, runShadowVerification } from "./verify-shadow.js";
 
 /** `plan` and `run` select the same scope, so they accept the same options. */
@@ -49,8 +50,9 @@ const runOptions: readonly OptionSpecification[] = [
 export const planCommand: DadTestCommand = {
   options: operationOptions,
   execute: async (parsed, io, json) => {
-    const plan = await planTesting(buildOperationRequest(parsed, io));
-    const report = await buildReportIfRequested(parsed, io, plan);
+    const { request, source } = buildResolvedOperationRequest(parsed, io, json);
+    const plan = await planTesting(request);
+    const report = await buildReportIfRequested(parsed, io, source, plan);
     writeCommandSuccess(io, json, "plan", report === undefined ? plan : { ...plan, report });
     writeReportWrittenLine(parsed, io, json, report);
     return 0;
@@ -65,13 +67,13 @@ export const runCommand: DadTestCommand = {
     if (failOnShadowEscape && !verifyShadow) {
       throw new Error("--fail-on-shadow-escape requires --verify-shadow.");
     }
-    const request = buildOperationRequest(parsed, io);
+    const { request, source } = buildResolvedOperationRequest(parsed, io, json);
     const streamOptions = buildStreamOptions(parsed, io, json);
     const result = await runTesting({ ...request, ...streamOptions });
     const shadow = verifyShadow
       ? await runShadowVerification(request, result, { strict: failOnShadowEscape, ...streamOptions })
       : undefined;
-    const report = await buildReportIfRequested(parsed, io, result.plan, result.run);
+    const report = await buildReportIfRequested(parsed, io, source, result.plan, result.run);
     emitRunOutput(io, json, result, report, shadow);
     writeReportWrittenLine(parsed, io, json, report);
     return resolveRunExitCode(result.run.exitCode, failOnShadowEscape, shadow);
@@ -143,11 +145,12 @@ function writeHumanRunSummary(io: DadTestCliIo, plan: TestingPlanResult, run: Te
 async function buildReportIfRequested(
   parsed: ParsedArguments,
   io: DadTestCliIo,
+  source: CommandManifest,
   plan: TestingPlanResult,
   run?: TestingRunResult,
 ): Promise<TestingReport | undefined> {
   if (!parsed.present.has("--report")) return undefined;
-  const manifest = await loadTestingManifestForCommand(io, parsed.values.get("--manifest"));
+  const manifest = await readCommandManifest(io, source);
   const report = buildTestingReport({
     plan,
     manifest,
@@ -176,6 +179,21 @@ function writeReportWrittenLine(
   const reportPath = parsed.values.get("--report");
   if (reportPath === undefined) return;
   io.stdout(`report written: ${reportPath}\n`);
+}
+
+/**
+ * Builds the engine request together with the manifest it resolved: the named
+ * or default manifest file, or the zero-config manifest inferred in memory.
+ */
+export function buildResolvedOperationRequest(
+  parsed: ParsedArguments,
+  io: DadTestCliIo,
+  json: boolean,
+): { readonly request: TestingOperationRequest; readonly source: CommandManifest } {
+  // Options are validated before any inference, so a bad flag fails without a zero-config notice.
+  const request = buildOperationRequest(parsed, io);
+  const source = resolveCommandManifest(io, parsed.values.get("--manifest"), json);
+  return { request: { ...request, ...manifestRequestFields(source) }, source };
 }
 
 /** Builds the one request the native engine receives for `plan` and `run`. */

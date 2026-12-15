@@ -8,6 +8,14 @@ use crate::protocol::TaskOutput;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// The manifest bytes a receipt key binds to: the declared file on disk, or the canonical
+/// serialized manifest a host sent inline in zero-config mode (no file exists to read).
+#[derive(Debug, Clone, Copy)]
+pub enum ManifestIdentity<'a> {
+    File(&'a Path),
+    Inline(&'a [u8]),
+}
+
 pub struct TaskReceiptRequest<'a> {
     pub task_id: &'a str,
     pub project: &'a str,
@@ -21,7 +29,7 @@ pub struct TaskReceiptRequest<'a> {
     pub project_roots: &'a [String],
     pub impact_paths: &'a [String],
     pub extra_files: &'a [String],
-    pub manifest_path: &'a Path,
+    pub manifest: ManifestIdentity<'a>,
     pub workspace_root: &'a Path,
 }
 

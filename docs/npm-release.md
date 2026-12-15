@@ -4,7 +4,7 @@ The **Prepare npm release artifacts** workflow on the public repository builds, 
 
 ## Release scopes
 
-The workflow accepts a `scope` input so `@dads-framework/testing` and its seven platform binary packages can ship independently without republishing untouched framework packages:
+The workflow accepts a `scope` input so `@dads-framework/testing`, its five companion packages, and its seven platform binary packages can ship independently without republishing untouched framework packages:
 
 - **`testing` (13 packages):** `@dads-framework/testing`, its five companion packages (`@dads-framework/path-aliases`, `@dads-framework/testing-dst`, `@dads-framework/testing-esbuild`, `@dads-framework/testing-eslint`, `@dads-framework/testing-nx`), and the seven `@dads-framework/testing-native-*` packages, versioned by `packages/testing/core/package.json`. Wave 1 is the seven native binary packages plus the four standalone companions; Wave 2 is `@dads-framework/testing`; Wave 3 is `@dads-framework/testing-nx`.
 - **`all` (31 packages):** All 18 framework packages (versioned by root `package.json`, currently `0.6.8`) plus the 13 testing packages (versioned by `packages/testing/core/package.json`).

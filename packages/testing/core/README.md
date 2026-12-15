@@ -16,9 +16,9 @@ with Git:
 
 ```sh
 npm install --save-dev @dads-framework/testing
-npx dad-test init --discover   # writes dads.testing.json from your workspace
-npx dad-test explain           # RUN or SKIP for every task, with the reason
+npx dad-test explain           # zero-config: infers workspace & prints RUN/SKIP with reasons
 npx dad-test run               # runs only what the change requires
+# Optional: run `npx dad-test init --discover` when you want a checked-in dads.testing.json for overrides
 ```
 
 `run` ends with three lines you can paste into a pull request:
@@ -35,12 +35,13 @@ recorded `durationMs` per project and the first line adds `Saved ~Xm` for
 the projects it skipped outright; without recorded durations it claims no
 time saved at all.
 
-> **Drop Nx in 2 minutes.** `npx dad-test-nx run --base origin/main --targets test`
-> plans and runs your existing Nx targets in place, with no manifest to write.
-> When you are ready to leave Nx, `npx dad-test-import-nx . --sha "$(git rev-parse HEAD)"`
+> **Drop Nx in 2 minutes.** Install `@dads-framework/testing-nx` and run
+> `npx dad-test-nx run --base origin/main --targets test` to plan and run your
+> existing Nx targets in place, with no manifest to write. When you are ready
+> to leave Nx, `npx dad-test-import-nx . --sha "$(git rev-parse HEAD)"`
 > converts a clean, committed Nx workspace's `nx:run-commands` targets into a
 > standalone `dads.testing.json`. The
-> [Nx adapter and import guide](nx/README.md) covers both.
+> [Nx adapter and import guide](../nx/README.md) covers both.
 
 The npm install is for the public release and includes the
 [matching native runtime](#native-packages). From a source checkout, run the
@@ -598,7 +599,10 @@ The package also exposes `planTesting(request)`, `runTesting(request)`,
 `diagnoseTesting(request)`, `doctorTesting(request)`, `expandTestingManifest(request)`,
 `nativePackageNameForPlatform()`, `resolveNativeTestingBinary()`, and the
 `defaultTestingManifestFileName` constant (`dads.testing.json`). Each
-operation makes one JSON request to the native `dad-test` process. One
+operation makes one JSON request to the native `dad-test` process and accepts
+either `manifestPath` (an on-disk manifest) or an inline `manifest` object
+(used by zero-config CLI mode so nothing is written to disk; combining both is
+refused). One
 subpath export ships with the CLI because `dad-test` narrowing depends on it:
 
 - `@dads-framework/testing/vitest`: `dadsTsconfigPaths()` Vite/Vitest plugin and `dadsVitestTier()` (`DADS_DEFAULT_INTEGRATION_PATTERNS`, `DADS_TEST_EXPLICIT_FILES_ENV`) so Vitest honors `DADS_TEST_EXPLICIT_FILES=1` on narrowed runs and shares one canonical unit/integration tier split with `dad-test`.
@@ -625,7 +629,7 @@ Companion workflows are separate packages, installed only when you need them:
 ## Native packages
 
 The public npm release ships platform executables as separate optional packages
-for macOS arm64/x64, Linux glibc arm64/x64, and Windows x64. npm selects the
+for macOS arm64/x64, Linux glibc/musl arm64/x64, and Windows x64. npm selects the
 dependency matching the host platform and architecture, and the facade uses its
 executable. Lightweight CI planning jobs that run before `npm ci` can fetch
 only the ~15 MB platform binary directly from npm without installing

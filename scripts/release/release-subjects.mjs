@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { expectedPackageVersion, isTestingReleasePackage, normalizeReleaseScope } from "./release-version.mjs";
 import { releaseWorkspaces } from "./release-workspaces.mjs";
 
-const ALL_RELEASE_PACKAGE_COUNT = 29;
-const TESTING_RELEASE_PACKAGE_COUNT = 11;
+const ALL_RELEASE_PACKAGE_COUNT = 31;
+const TESTING_RELEASE_PACKAGE_COUNT = 13;
 
 function readJson(file) {
   return JSON.parse(readFileSync(file, "utf8"));
@@ -28,9 +28,9 @@ export function releaseSubjects(root, directory, scope = "all") {
     normalizedScope === "testing" ? workspaces.filter(({ name }) => isTestingReleasePackage(name)) : workspaces;
   const expectedCount = normalizedScope === "testing" ? TESTING_RELEASE_PACKAGE_COUNT : ALL_RELEASE_PACKAGE_COUNT;
   const expectedNames = new Set([...selectedWorkspaces.map(({ name }) => name), ...native]);
-  if (native.length !== 5 || expectedNames.size !== expectedCount) {
+  if (native.length !== 7 || expectedNames.size !== expectedCount) {
     throw new Error(
-      `Expected exactly ${expectedCount} release names for scope "${normalizedScope}", including five native packages.`,
+      `Expected exactly ${expectedCount} release names for scope "${normalizedScope}", including seven native packages.`,
     );
   }
   const archives = readdirSync(directory)

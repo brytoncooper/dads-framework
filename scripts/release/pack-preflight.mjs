@@ -115,8 +115,8 @@ export function verifyReleaseArtifacts(root = repository, packageName, outputDir
     const records = pack(root, packages, scratch);
     const expectedPackages = new Set(packages);
     const native = outputDirectory ? nativeRecords(outputDirectory, testingVersion) : [];
-    if (outputDirectory && native.length !== 5) {
-      throw new Error("Expected five verified native archives in the release output directory.");
+    if (outputDirectory && native.length !== 7) {
+      throw new Error("Expected seven verified native archives in the release output directory.");
     }
     let violations = 0;
     for (const [index, record] of [...records, ...native].entries()) {

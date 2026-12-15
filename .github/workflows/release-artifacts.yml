@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "Release track to prepare: all (24 packages) or testing (6 testing packages)"
+        description: "Release track to prepare: all (31 packages) or testing (13 testing packages)"
         required: false
         default: "all"
         type: choice

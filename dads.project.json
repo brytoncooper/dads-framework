@@ -31,7 +31,9 @@
         "@dads-framework/testing-native-darwin-arm64",
         "@dads-framework/testing-native-darwin-x64",
         "@dads-framework/testing-native-linux-arm64-gnu",
+        "@dads-framework/testing-native-linux-arm64-musl",
         "@dads-framework/testing-native-linux-x64-gnu",
+        "@dads-framework/testing-native-linux-x64-musl",
         "@dads-framework/testing-native-win32-x64",
         "vite"
       ],
@@ -173,6 +175,18 @@
       "skills": ["dads-orient"]
     },
     {
+      "name": "@dads-framework/testing-native-linux-arm64-musl",
+      "root": "packages/testing/native/linux-arm64-musl",
+      "responsibility": "Distributes the Linux arm64 musl dad-test executable.",
+      "kind": "artifact",
+      "published": false,
+      "allowedDependencies": [],
+      "verification": [
+        "node scripts/testing/verify-testing-native-packages.mjs --metadata-only --package-dir packages/testing/native/linux-arm64-musl"
+      ],
+      "skills": ["dads-orient"]
+    },
+    {
       "name": "@dads-framework/testing-native-linux-x64-gnu",
       "root": "packages/testing/native/linux-x64-gnu",
       "responsibility": "Distributes the Linux x64 glibc dad-test executable.",
@@ -181,6 +195,18 @@
       "allowedDependencies": [],
       "verification": [
         "node scripts/testing/verify-testing-native-packages.mjs --metadata-only --package-dir packages/testing/native/linux-x64-gnu"
+      ],
+      "skills": ["dads-orient"]
+    },
+    {
+      "name": "@dads-framework/testing-native-linux-x64-musl",
+      "root": "packages/testing/native/linux-x64-musl",
+      "responsibility": "Distributes the Linux x64 musl dad-test executable.",
+      "kind": "artifact",
+      "published": false,
+      "allowedDependencies": [],
+      "verification": [
+        "node scripts/testing/verify-testing-native-packages.mjs --metadata-only --package-dir packages/testing/native/linux-x64-musl"
       ],
       "skills": ["dads-orient"]
     },

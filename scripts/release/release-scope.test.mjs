@@ -78,7 +78,7 @@ test("pack-preflight argument parser supports --scope testing and rejects invali
   assert.throws(() => parsePackPreflightArgs(["@dads-framework/testing", "--output", "tmp/out"]), /Cannot combine/);
 });
 
-test("releaseSubjects supports testing scope with 11 packages and 3 dependency waves", (context) => {
+test("releaseSubjects supports testing scope with 13 packages and 3 dependency waves", (context) => {
   const tarDir = mkdtempSync(join(tmpdir(), "dads-release-subjects-"));
   context.after(() => rmSync(tarDir, { recursive: true, force: true }));
 
@@ -86,7 +86,7 @@ test("releaseSubjects supports testing scope with 11 packages and 3 dependency w
   const repository = `git+https://github.com/${repositorySlug(repoRoot)}.git`;
   const facade = JSON.parse(readFileSync(join(repoRoot, "packages/testing/core/package.json"), "utf8"));
   const nativeNames = Object.keys(facade.optionalDependencies ?? {});
-  assert.equal(nativeNames.length, 5);
+  assert.equal(nativeNames.length, 7);
 
   for (const name of nativeNames) {
     const suffix = name.replace("@dads-framework/", "");
@@ -119,7 +119,7 @@ test("releaseSubjects supports testing scope with 11 packages and 3 dependency w
   });
 
   const subjects = releaseSubjects(repoRoot, tarDir, "testing");
-  assert.equal(subjects.length, 11);
+  assert.equal(subjects.length, 13);
   const wave1 = subjects.filter((entry) => entry.wave === 1);
   const wave2 = subjects.filter((entry) => entry.wave === 2);
   const wave3 = subjects.filter((entry) => entry.wave === 3);
@@ -133,7 +133,7 @@ test("releaseSubjects supports testing scope with 11 packages and 3 dependency w
   assert.deepEqual(wave3[0].dependencies, ["@dads-framework/testing"]);
 
   // Full scope rejects a testing-only tarball directory.
-  assert.throws(() => releaseSubjects(repoRoot, tarDir, "all"), /Expected exactly 29 release tarballs/);
+  assert.throws(() => releaseSubjects(repoRoot, tarDir, "all"), /Expected exactly 31 release tarballs/);
 });
 
 test("testingSourceSteps covers all required testing-scope release proofs", () => {

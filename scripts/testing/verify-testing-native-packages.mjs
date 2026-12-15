@@ -31,11 +31,27 @@ const definitions = [
     binary: "dad-test",
   },
   {
+    directory: "packages/testing/native/linux-arm64-musl",
+    name: "@dads-framework/testing-native-linux-arm64-musl",
+    os: "linux",
+    cpu: "arm64",
+    libc: "musl",
+    binary: "dad-test",
+  },
+  {
     directory: "packages/testing/native/linux-x64-gnu",
     name: "@dads-framework/testing-native-linux-x64-gnu",
     os: "linux",
     cpu: "x64",
     libc: "glibc",
+    binary: "dad-test",
+  },
+  {
+    directory: "packages/testing/native/linux-x64-musl",
+    name: "@dads-framework/testing-native-linux-x64-musl",
+    os: "linux",
+    cpu: "x64",
+    libc: "musl",
     binary: "dad-test",
   },
   {
@@ -55,7 +71,7 @@ if (typeof version !== "string" || version.length === 0) {
 }
 const expectedOptionalDependencies = Object.fromEntries(definitions.map(({ name }) => [name, version]));
 if (JSON.stringify(facade.optionalDependencies) !== JSON.stringify(expectedOptionalDependencies)) {
-  throw new Error("Testing facade optionalDependencies do not exactly match the five native packages.");
+  throw new Error("Testing facade optionalDependencies do not exactly match the seven native packages.");
 }
 
 const definitionsToVerify =

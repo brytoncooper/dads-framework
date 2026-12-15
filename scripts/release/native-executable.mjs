@@ -17,8 +17,18 @@ const releaseTargets = {
     architecture: 0xb7,
     magic: 0x464c457f,
   },
+  "linux-arm64-musl": {
+    rustTarget: "aarch64-unknown-linux-musl",
+    architecture: 0xb7,
+    magic: 0x464c457f,
+  },
   "linux-x64-gnu": {
     rustTarget: "x86_64-unknown-linux-gnu",
+    architecture: 0x3e,
+    magic: 0x464c457f,
+  },
+  "linux-x64-musl": {
+    rustTarget: "x86_64-unknown-linux-musl",
     architecture: 0x3e,
     magic: 0x464c457f,
   },

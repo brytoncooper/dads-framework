@@ -20,7 +20,22 @@
       "path": "./packages/foundation/create-dads"
     },
     {
+      "path": "./packages/testing/path-aliases"
+    },
+    {
       "path": "./packages/testing/core"
+    },
+    {
+      "path": "./packages/testing/dst"
+    },
+    {
+      "path": "./packages/testing/esbuild"
+    },
+    {
+      "path": "./packages/testing/eslint"
+    },
+    {
+      "path": "./packages/testing/nx"
     },
     {
       "path": "./packages/server/http"

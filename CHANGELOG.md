@@ -4,6 +4,22 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **`@dads-framework/testing` split into focused packages (breaking for subpath consumers):** the facade now ships `dad-test` and `@dads-framework/testing/vitest` only. The other subpaths moved to sibling packages released with the testing facade at its version:
+  - `@dads-framework/testing/nx` → `@dads-framework/testing-nx` (also owns the `dad-test-nx` and `dad-test-import-nx` executables).
+  - `@dads-framework/testing/dst` → `@dads-framework/testing-dst`.
+  - `@dads-framework/testing/esbuild` → `@dads-framework/testing-esbuild`.
+  - `@dads-framework/testing/eslint` → `@dads-framework/testing-eslint`.
+  - `@dads-framework/testing/path-aliases` → `@dads-framework/path-aliases` (a runtime dependency of the facade, behind `dadsTsconfigPaths()`).
+- **`dad-test diagnose` in an Nx workspace without `dads.testing.json`** now refuses and points at `dad-test-nx diagnose` from `@dads-framework/testing-nx` instead of running the Nx adapter in-process.
+
+### Added
+
+- `defaultTestingManifestFileName` is exported from `@dads-framework/testing`.
+
 ## [0.6.8] - 2026-12-13
 
 ### Fixed

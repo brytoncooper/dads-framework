@@ -9,7 +9,7 @@ import { loadPrivatePatterns } from "../checks/check-private-references.mjs";
 import { auditPackage } from "./artifact-policy.mjs";
 import { nativeArchiveTarget, verifyNativeExecutable } from "./native-executable.mjs";
 import {
-  TESTING_FACADE_PACKAGE,
+  isTestingReleasePackage,
   expectedPackageVersion,
   normalizeReleaseScope,
   testingReleaseVersion,
@@ -101,7 +101,7 @@ export function verifyReleaseArtifacts(root = repository, packageName, outputDir
   const testingVersion = testingReleaseVersion(root);
   const workspaces = releaseWorkspaces(root);
   const scopedWorkspaces =
-    normalizedScope === "testing" ? workspaces.filter(({ name }) => name === TESTING_FACADE_PACKAGE) : workspaces;
+    normalizedScope === "testing" ? workspaces.filter(({ name }) => isTestingReleasePackage(name)) : workspaces;
   const packages = scopedWorkspaces.map(({ name }) => name).filter((name) => !packageName || packageName === name);
   if (packages.length === 0) throw new Error("No eligible release workspace matches the request.");
 

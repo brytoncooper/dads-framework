@@ -239,8 +239,8 @@ disk), `--json`, and optional CI ratchet flags `--max-workspace-uncertainties <n
 and `--max-unowned-files <n>` (exiting `1` with offending file/line/remediation
 details when exceeded). In an Nx
 workspace without a `dads.testing.json`, `dad-test diagnose` detects `nx.json`
-and runs directly through the live Nx adapter (equivalent to `dad-test-nx
-diagnose`). It prints a read-only coupling and precision X-ray: summary totals
+and refuses, pointing at `dad-test-nx diagnose` from
+`@dads-framework/testing-nx`. It prints a read-only coupling and precision X-ray: summary totals
 (modules, projects, tasks, test files, uncertainties, and effective-today vs.
 potential leaf skip percentages), every workspace-wide uncertainty uncapped
 (`workspaceUncertainties`), ranked widening culprits (`path:line:col
@@ -266,8 +266,8 @@ project count.
 `dad-test init` refuses Nx workspaces and writes an unsuccessful coverage report
 instead of treating a few root scripts as the repository's entire task inventory.
 Use `dad-test-nx diagnose`, `dad-test-nx plan`, and `dad-test-nx run` for those
-repositories. The [Nx adapter and import guide](nx/README.md) covers both CLIs
-and the `@dads-framework/testing/nx` API.
+repositories. The [Nx adapter and import guide](../nx/README.md) covers both CLIs
+and the `@dads-framework/testing-nx` API.
 
 `dad-test init` writes `dads.testing.json` at the workspace root, taking
 `--discover` (generates a compact declarative `workspace.discover` manifest for
@@ -369,7 +369,7 @@ the repository, and `workspace.boundaries` (`depConstraints` with `sourceTag`,
 and `allowedExternalImports`; `allow`; `allowCircularSelfDependency`;
 `enforceBuildableLibDependency`; `checkNestedImports`;
 `banTransitiveDependencies`; `ignorePaths`; and `excludeProjects`) for native
-`dad-test check-boundaries` enforcement mirroring `@dads-framework/testing/eslint`,
+`dad-test check-boundaries` enforcement mirroring `@dads-framework/testing-eslint`,
 and `workspace.enforceDeclaredReads` (`boolean`, default `false`) to enable
 runtime workspace file-read enforcement by default (overridable per invocation
 with `--no-enforce-declared-reads`).
@@ -516,25 +516,31 @@ a binary was available, otherwise `structural`, or `none`.
 
 The package also exposes `planTesting(request)`, `runTesting(request)`,
 `diagnoseTesting(request)`, `doctorTesting(request)`, `expandTestingManifest(request)`,
-`nativePackageNameForPlatform()`, and `resolveNativeTestingBinary()`. Each
-operation makes one JSON request to the native `dad-test` process. Companion
-subpath exports cover standalone Nx-free workflows:
+`nativePackageNameForPlatform()`, `resolveNativeTestingBinary()`, and the
+`defaultTestingManifestFileName` constant (`dads.testing.json`). Each
+operation makes one JSON request to the native `dad-test` process. One
+subpath export ships with the CLI because `dad-test` narrowing depends on it:
 
-- `@dads-framework/testing/dst`: deterministic simulation testing (seeded PRNG,
-  simulated `Clock`, UUIDv7, shrinking invariant runner, and fault-injecting
-  adapters — see the [DST guide](dst/README.md)).
-- `@dads-framework/testing/esbuild`: standalone Node.js `esbuild` runner
+- `@dads-framework/testing/vitest`: `dadsTsconfigPaths()` Vite/Vitest plugin and `dadsVitestTier()` (`DADS_DEFAULT_INTEGRATION_PATTERNS`, `DADS_TEST_EXPLICIT_FILES_ENV`) so Vitest honors `DADS_TEST_EXPLICIT_FILES=1` on narrowed runs and shares one canonical unit/integration tier split with `dad-test`.
+
+Companion workflows are separate packages, installed only when you need them:
+
+- [`@dads-framework/testing-nx`](../nx/README.md): live Nx adapter,
+  `dad-test-nx plan|run|diagnose|eject`, and `dad-test-import-nx`.
+- [`@dads-framework/testing-dst`](../dst/README.md): deterministic simulation
+  testing (seeded PRNG, simulated `Clock`, UUIDv7, shrinking invariant runner,
+  and fault-injecting adapters).
+- [`@dads-framework/testing-esbuild`](../esbuild/README.md): standalone Node.js `esbuild` runner
   (`bundleNodeApp`), metafile runtime-dependency collector
   (`collectRuntimeDependencies`), lockfileVersion-3 pruner for Docker
   (`buildPrunedManifests`), and post-build `runBundleSafetyChecks`.
-- `@dads-framework/testing/eslint`: drop-in zero-Nx ESLint flat-config plugin
+- [`@dads-framework/testing-eslint`](../eslint/README.md): drop-in zero-Nx ESLint flat-config plugin
   (`enforceModuleBoundariesPlugin`, `createEnforceModuleBoundariesRule`,
   `loadWorkspaceBoundaryIndex`) enforcing cross-project relative import bans,
   tag `depConstraints`, `bannedExternalImports`, `banTransitiveDependencies`,
   `enforceBuildableLibDependency`, and project dependency cycles.
-- `@dads-framework/testing/vitest`: `dadsTsconfigPaths()` Vite/Vitest plugin and `dadsVitestTier()` (`DADS_DEFAULT_INTEGRATION_PATTERNS`, `DADS_TEST_EXPLICIT_FILES_ENV`) so Vitest honors `DADS_TEST_EXPLICIT_FILES=1` on narrowed runs and shares one canonical unit/integration tier split with `dad-test`.
-- `@dads-framework/testing/nx`: live Nx adapter and `dad-test-nx eject`
-  (see the [Nx guide](nx/README.md)).
+- [`@dads-framework/path-aliases`](../path-aliases/README.md): the tsconfig
+  alias resolver behind `dadsTsconfigPaths()`, installed with this package.
 
 ## Native packages
 

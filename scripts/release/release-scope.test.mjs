@@ -9,6 +9,7 @@ import { parsePackPreflightArgs } from "./pack-preflight.mjs";
 import { releaseSubjects, repositorySlug } from "./release-subjects.mjs";
 import { testingSourceSteps } from "./verify-testing-source.mjs";
 import {
+  TESTING_COMPANION_PACKAGES,
   expectedPackageVersion,
   isTestingReleasePackage,
   normalizeReleaseScope,
@@ -44,6 +45,10 @@ test("testing release version is decoupled from root framework version", (contex
   assert.equal(testingReleaseVersion(root), "0.7.0");
   assert.equal(isTestingReleasePackage("@dads-framework/testing"), true);
   assert.equal(isTestingReleasePackage("@dads-framework/testing-native-linux-x64-gnu"), true);
+  for (const companion of TESTING_COMPANION_PACKAGES) {
+    assert.equal(isTestingReleasePackage(companion), true);
+    assert.equal(expectedPackageVersion(root, companion), "0.7.0");
+  }
   assert.equal(isTestingReleasePackage("@dads-framework/toolbox"), false);
   assert.equal(expectedPackageVersion(root, "@dads-framework/testing"), "0.7.0");
   assert.equal(expectedPackageVersion(root, "@dads-framework/testing-native-darwin-arm64"), "0.7.0");
@@ -73,7 +78,7 @@ test("pack-preflight argument parser supports --scope testing and rejects invali
   assert.throws(() => parsePackPreflightArgs(["@dads-framework/testing", "--output", "tmp/out"]), /Cannot combine/);
 });
 
-test("releaseSubjects supports testing scope with 6 packages and 2 dependency waves", (context) => {
+test("releaseSubjects supports testing scope with 11 packages and 3 dependency waves", (context) => {
   const tarDir = mkdtempSync(join(tmpdir(), "dads-release-subjects-"));
   context.after(() => rmSync(tarDir, { recursive: true, force: true }));
 
@@ -91,25 +96,44 @@ test("releaseSubjects supports testing scope with 6 packages and 2 dependency wa
       repository: { type: "git", url: repository },
     });
   }
+  const standaloneCompanions = TESTING_COMPANION_PACKAGES.filter((name) => name !== "@dads-framework/testing-nx");
+  for (const name of standaloneCompanions) {
+    createFakeTarball(tarDir, `dads-framework-${name.replace("@dads-framework/", "")}-${testingVersion}.tgz`, {
+      name,
+      version: testingVersion,
+      repository: { type: "git", url: repository },
+    });
+  }
   createFakeTarball(tarDir, `dads-framework-testing-${testingVersion}.tgz`, {
     name: "@dads-framework/testing",
     version: testingVersion,
+    dependencies: { "@dads-framework/path-aliases": testingVersion },
     optionalDependencies: Object.fromEntries(nativeNames.map((name) => [name, testingVersion])),
+    repository: { type: "git", url: repository },
+  });
+  createFakeTarball(tarDir, `dads-framework-testing-nx-${testingVersion}.tgz`, {
+    name: "@dads-framework/testing-nx",
+    version: testingVersion,
+    dependencies: { "@dads-framework/testing": testingVersion },
     repository: { type: "git", url: repository },
   });
 
   const subjects = releaseSubjects(repoRoot, tarDir, "testing");
-  assert.equal(subjects.length, 6);
+  assert.equal(subjects.length, 11);
   const wave1 = subjects.filter((entry) => entry.wave === 1);
   const wave2 = subjects.filter((entry) => entry.wave === 2);
-  assert.equal(wave1.length, 5);
+  const wave3 = subjects.filter((entry) => entry.wave === 3);
+  assert.deepEqual(wave1.map((entry) => entry.name).sort(), [...nativeNames, ...standaloneCompanions].sort());
   assert.equal(wave2.length, 1);
   assert.equal(wave2[0].name, "@dads-framework/testing");
   assert.equal(wave2[0].version, testingVersion);
-  assert.deepEqual(wave2[0].dependencies, [...nativeNames].sort());
+  assert.deepEqual(wave2[0].dependencies, [...nativeNames, "@dads-framework/path-aliases"].sort());
+  assert.equal(wave3.length, 1);
+  assert.equal(wave3[0].name, "@dads-framework/testing-nx");
+  assert.deepEqual(wave3[0].dependencies, ["@dads-framework/testing"]);
 
   // Full scope rejects a testing-only tarball directory.
-  assert.throws(() => releaseSubjects(repoRoot, tarDir, "all"), /Expected exactly 24 release tarballs/);
+  assert.throws(() => releaseSubjects(repoRoot, tarDir, "all"), /Expected exactly 29 release tarballs/);
 });
 
 test("testingSourceSteps covers all required testing-scope release proofs", () => {

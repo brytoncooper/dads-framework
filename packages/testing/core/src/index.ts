@@ -43,6 +43,7 @@ export { renderDoctorResult } from "./commands/doctor.js";
 export { renderHotspots } from "./commands/hotspots.js";
 export { listDadTestCommands, runDadTestCli, type DadTestCliIo } from "./dad-test-cli.js";
 export {
+  defaultTestingManifestFileName,
   parseTestingManifest,
   readTestingManifest,
   serializeTestingManifest,

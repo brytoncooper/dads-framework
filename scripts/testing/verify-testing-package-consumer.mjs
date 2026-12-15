@@ -1,5 +1,5 @@
 /**
- * Clean-consumer phase of the testing package proof: install the two tarballs
+ * Clean-consumer phase of the testing package proof: install the packed tarballs
  * into an empty project outside this workspace, then prove the library and the
  * installed `dad-test` executable both work there.
  *
@@ -17,7 +17,7 @@ import process from "node:process";
 
 import { readJson, requireFile } from "./verify-testing-package-lib.mjs";
 
-export function installCleanConsumer(consumerDirectory, facadeTarball, nativeTarball, nativePackageName) {
+export function installCleanConsumer(consumerDirectory, tarballs, nativePackageName) {
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
   const cleanEnvironment = cleanConsumerEnvironment();
   execFileSync(npm, ["init", "--yes"], {
@@ -34,8 +34,7 @@ export function installCleanConsumer(consumerDirectory, facadeTarball, nativeTar
       "--ignore-scripts",
       "--offline",
       "--omit=optional",
-      facadeTarball.path,
-      nativeTarball.path,
+      ...tarballs.map((tarball) => tarball.path),
     ],
     {
       cwd: consumerDirectory,
@@ -165,7 +164,7 @@ export function runCleanConsumerCli(consumerDirectory) {
 export function runCleanConsumerNx(consumerDirectory) {
   const source = [
     'import assert from "node:assert/strict";',
-    'import { importNxTestingWorkspace, planNativeNxTesting } from "@dads-framework/testing/nx";',
+    'import { importNxTestingWorkspace, planNativeNxTesting } from "@dads-framework/testing-nx";',
     "assert.equal(typeof importNxTestingWorkspace, 'function');",
     "assert.equal(typeof planNativeNxTesting, 'function');",
   ].join(" ");
@@ -184,7 +183,7 @@ export function runCleanConsumerNx(consumerDirectory) {
     requireFile(join(consumerDirectory, "node_modules", ".bin", executable), `installed ${name} executable`);
     const completed = spawnSync(
       process.execPath,
-      [join(consumerDirectory, "node_modules", "@dads-framework", "testing", "bin", `${name}.js`)],
+      [join(consumerDirectory, "node_modules", "@dads-framework", "testing-nx", "bin", `${name}.js`)],
       {
         cwd: consumerDirectory,
         encoding: "utf8",

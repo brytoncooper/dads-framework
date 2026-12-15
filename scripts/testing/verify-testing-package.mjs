@@ -34,16 +34,28 @@ import {
 
 const root = resolve(process.cwd());
 if (buildHost) {
-  execFileSync(process.execPath, ["node_modules/typescript-native/bin/tsc", "-b", "packages/testing/core"], {
-    cwd: root,
-    stdio: "inherit",
-  });
+  execFileSync(
+    process.execPath,
+    ["node_modules/typescript-native/bin/tsc", "-b", "packages/testing/core", "packages/testing/nx"],
+    {
+      cwd: root,
+      stdio: "inherit",
+    },
+  );
 }
 const packageRoot = join(root, "packages", "testing", "core");
 const facadeManifestPath = join(packageRoot, "package.json");
 const facadeManifest = readJson(facadeManifestPath);
 if (facadeManifest.name !== "@dads-framework/testing" || facadeManifest.bin?.["dad-test"] !== "./bin/dad-test.js") {
   throw new Error("Testing package public identity is incomplete.");
+}
+
+const pathAliasesRoot = join(root, "packages", "testing", "path-aliases");
+const pathAliasesManifest = readJson(join(pathAliasesRoot, "package.json"));
+const nxRoot = join(root, "packages", "testing", "nx");
+const nxManifest = readJson(join(nxRoot, "package.json"));
+if (pathAliasesManifest.name !== "@dads-framework/path-aliases" || nxManifest.name !== "@dads-framework/testing-nx") {
+  throw new Error("Testing companion package identities are incomplete.");
 }
 
 const facadeDist = join(packageRoot, "dist");
@@ -69,7 +81,17 @@ try {
   mkdirSync(consumerDirectory, { recursive: true });
   let facadeTarball;
   let nativeTarball;
+  let pathAliasesTarball;
+  let nxTarball;
   if (packedDirectoryArg !== undefined) {
+    pathAliasesTarball = inspectPackedTarball(
+      join(packedDirectoryArg, `dads-framework-path-aliases-${pathAliasesManifest.version}.tgz`),
+      "path-aliases",
+    );
+    nxTarball = inspectPackedTarball(
+      join(packedDirectoryArg, `dads-framework-testing-nx-${nxManifest.version}.tgz`),
+      "nx",
+    );
     facadeTarball = inspectPackedTarball(
       join(packedDirectoryArg, `dads-framework-testing-${facadeManifest.version}.tgz`),
       "facade",
@@ -92,15 +114,23 @@ try {
     mkdirSync(packedDirectory, { recursive: true });
     facadeTarball = packPackage(root, packageRoot, packedDirectory, facadeManifest, "facade");
     nativeTarball = packPackage(root, proofPackageRoot, packedDirectory, nativeManifest, "native");
+    pathAliasesTarball = packPackage(root, pathAliasesRoot, packedDirectory, pathAliasesManifest, "path-aliases");
+    nxTarball = packPackage(root, nxRoot, packedDirectory, nxManifest, "nx");
   }
   verifyPackedContents(facadeTarball, "facade", facadeManifest, nativePackageName);
   verifyPackedContents(nativeTarball, "native", nativeManifest, nativePackageName);
-  installCleanConsumer(consumerDirectory, facadeTarball, nativeTarball, nativePackageName);
+  verifyPackedContents(pathAliasesTarball, "path-aliases", pathAliasesManifest, nativePackageName);
+  verifyPackedContents(nxTarball, "nx", nxManifest, nativePackageName);
+  installCleanConsumer(
+    consumerDirectory,
+    [facadeTarball, nativeTarball, pathAliasesTarball, nxTarball],
+    nativePackageName,
+  );
   runCleanConsumerPlan(consumerDirectory);
   runCleanConsumerCli(consumerDirectory);
   runCleanConsumerNx(consumerDirectory);
   process.stdout.write(
-    `Packed testing facade and ${nativePackageName}; clean consumer plan, CLI, and Nx entrypoints passed.\n`,
+    `Packed testing facade, ${nativePackageName}, path-aliases, and testing-nx; clean consumer plan, CLI, and Nx entrypoints passed.\n`,
   );
 } finally {
   rmSync(temporaryRoot, { recursive: true, force: true });

@@ -3,13 +3,13 @@
  *
  * Every rule about aliases — which config declares them, what a target may
  * look like, which file a specifier names, and every refusal — belongs to
- * `@dads-framework/testing/path-aliases` and is proven there against two file systems.
+ * `@dads-framework/path-aliases` and is proven there against two file systems.
  * What is left here is the one thing that is Vite's: an ordinary plugin that
  * runs before Vite's own resolution and answers `resolveId` with the path the
  * resolver found, or `null`.
  */
 
-import { createAliasResolver, nodeFileSystem, type AliasResolver } from "../path-aliases/index.js";
+import { createAliasResolver, nodeFileSystem, type AliasResolver } from "@dads-framework/path-aliases";
 import { isRecord } from "../parse-guards.js";
 import type { Plugin } from "vite";
 

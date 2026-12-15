@@ -1,6 +1,6 @@
 /**
  * What is the plugin's, and only that. Every alias, probe, and refusal the
- * resolver owns is proven in `@dads-framework/testing/path-aliases`, against both the
+ * resolver owns is proven in `@dads-framework/path-aliases`, against both the
  * Node file system and the in-memory stand-in.
  */
 

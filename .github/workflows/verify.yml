@@ -72,11 +72,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.96.0"
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      - name: Install JavaScript dependencies for DST oracle
+        run: npm ci --ignore-scripts
       - name: Rust formatting
         run: cargo fmt --all --check
       - name: Rust lint

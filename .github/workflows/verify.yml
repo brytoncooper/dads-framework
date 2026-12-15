@@ -81,8 +81,8 @@ jobs:
           toolchain: "1.96.0"
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - name: Install JavaScript dependencies for DST oracle
-        run: npm ci --ignore-scripts
+      - name: Install and build JavaScript dependencies for DST oracle
+        run: npm ci --ignore-scripts && npm run build --workspace @dads-framework/path-aliases --workspace @dads-framework/testing
       - name: Rust formatting
         run: cargo fmt --all --check
       - name: Rust lint

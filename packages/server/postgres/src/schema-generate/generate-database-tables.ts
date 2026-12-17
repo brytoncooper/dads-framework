@@ -246,6 +246,7 @@ function toIntrospectOptions(
   if (options === undefined) return {};
   return {
     ...(options.schemas === undefined ? {} : { schemas: options.schemas }),
+    ...(options.excludeSchemas === undefined ? {} : { excludeSchemas: options.excludeSchemas }),
     ...(options.excludeTables === undefined ? {} : { excludeTables: options.excludeTables }),
   };
 }

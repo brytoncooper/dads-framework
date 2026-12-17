@@ -29,6 +29,25 @@ name, plus optional `extraSources` (such as framework package migrations) and
 reporting: the migration files a build ships and the database's applied
 journal, without bundling the runner or node-pg-migrate.
 
+## Custom journal names
+
+By default, the runner stores history in `dads_migration.dads_node_pg_migrations`,
+`dads_migration.dads_node_pg_checksums`, `dads_migration.dads_node_pg_checksum_staging`
+(trigger `dads_node_pg_checksums_on_apply`), and seals the legacy prefix with
+`__dads_dependency_migration_graph_v1__`. Pass an optional `journal`
+(`NodePgJournalConfig`: `{ journalSchema, appliedTable, checksumTable, stagingTable, protocolMarker, checksumTriggerName }`)
+to `runNodePgMigrations`, `runDatabaseMigrations`, `inspectNodePgMigrations`,
+`stampNodePgJournalAsApplied`, `stampJournalWhenSchemaMatches`, or
+`readAppliedNodePgJournal` to target an existing application journal (for
+example `command_migration.*`). `checksumTriggerName` defaults to
+`${checksumTable}_on_apply`, and every identifier is validated before SQL
+execution (`resolveNodePgJournalConfig`).
+
+The CLI binaries also accept optional `DADS_MIGRATION_JOURNAL_SCHEMA`,
+`DADS_MIGRATION_APPLIED_TABLE`, `DADS_MIGRATION_CHECKSUM_TABLE`,
+`DADS_MIGRATION_STAGING_TABLE`, `DADS_MIGRATION_PROTOCOL_MARKER`, and
+`DADS_MIGRATION_CHECKSUM_TRIGGER` environment variables.
+
 ## Commands
 
 Each reads `DATABASE_URL` and `WORKSPACE_ROOT` (default `.`) and uses the

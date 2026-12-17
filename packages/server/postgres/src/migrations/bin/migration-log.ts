@@ -4,6 +4,7 @@ import {
   defaultMigrationWorkspace,
   describeMigrationFailure,
   type MigrationWorkspace,
+  type NodePgJournalConfig,
   parseMigrationEnvironment,
 } from "../index.js";
 
@@ -17,15 +18,17 @@ export const migrationLog = {
   },
 };
 
-/** `DATABASE_URL` and `WORKSPACE_ROOT`, read into the runner's input. */
+/** `DATABASE_URL`, `WORKSPACE_ROOT`, and optional `DADS_MIGRATION_*` journal overrides. */
 export function migrationInputFromEnvironment(environment: NodeJS.ProcessEnv): {
   databaseUrl: string;
   workspace: MigrationWorkspace;
+  journal?: NodePgJournalConfig;
 } {
   const parsed = parseMigrationEnvironment(environment);
   return {
     databaseUrl: parsed.databaseUrl,
     workspace: defaultMigrationWorkspace(resolve(parsed.workspaceRoot)),
+    ...(parsed.journal === undefined ? {} : { journal: parsed.journal }),
   };
 }
 

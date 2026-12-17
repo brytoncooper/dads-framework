@@ -15,7 +15,7 @@ export async function inspectNodePgMigrations(
   try {
     await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     if (await relationExists(client, "drizzle", "__drizzle_migrations")) return "legacy-pending";
-    const { pending } = await readValidatedMigrationPlan(client, discovered);
+    const { pending } = await readValidatedMigrationPlan(client, discovered, input.journal);
     return pending.length === 0 ? "current" : "node-pg-pending";
   } finally {
     await client.end();

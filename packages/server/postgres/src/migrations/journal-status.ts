@@ -6,9 +6,18 @@
  */
 export type { ShippedDatabaseMigrationFile } from "./lib/node-pg/domain-migration.js";
 export {
+  DEFAULT_NODE_PG_JOURNAL_CONFIG,
+  NODE_PG_APPLIED_TABLE,
+  NODE_PG_CHECKSUM_STAGING_TABLE,
+  NODE_PG_CHECKSUM_TABLE,
+  NODE_PG_GRAPH_PROTOCOL,
+  NODE_PG_JOURNAL_SCHEMA,
   type AppliedNodePgMigration,
+  type NodePgJournalConfig,
   type NodePgJournalQueryClient,
+  type ResolvedNodePgJournalConfig,
   readAppliedNodePgJournal,
+  resolveNodePgJournalConfig,
 } from "./lib/node-pg/node-pg-journal.js";
 export { listShippedDatabaseMigrations } from "./lib/node-pg/shipped-migration-files.js";
 export { defaultMigrationWorkspace, type MigrationWorkspace } from "./lib/node-pg/migration-workspace.js";

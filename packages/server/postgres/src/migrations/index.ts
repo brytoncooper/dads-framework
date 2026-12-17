@@ -11,12 +11,19 @@ export { fileSha256 } from "./lib/node-pg/migration-checksum.js";
 export { inspectNodePgMigrations } from "./lib/node-pg/inspect-node-pg-migrations.js";
 export { planMigrationOrder } from "./lib/node-pg/plan-migration-order.js";
 export {
+  DEFAULT_NODE_PG_JOURNAL_CONFIG,
   NODE_PG_APPLIED_TABLE,
+  NODE_PG_CHECKSUM_STAGING_TABLE,
   NODE_PG_CHECKSUM_TABLE,
+  NODE_PG_GRAPH_PROTOCOL,
   NODE_PG_JOURNAL_SCHEMA,
   NodePgMigrationJournalError,
+  resolveNodePgJournalConfig,
   runNodePgMigrations,
   stampNodePgJournalAsApplied,
+  type NodePgJournalConfig,
+  type NodePgMigrationRunnerInput,
+  type ResolvedNodePgJournalConfig,
 } from "./lib/node-pg/run-node-pg-migrations.js";
 export {
   runDatabaseMigrations,

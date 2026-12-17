@@ -10,8 +10,8 @@ export const SELECT_FILTERED_SCHEMAS_SQL = `
 export const SELECT_USER_SCHEMAS_SQL = `
   SELECT nspname AS schema_name
   FROM pg_catalog.pg_namespace
-  WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'dads_migration')
-    AND left(nspname, 3) <> 'pg_'
+  WHERE left(nspname, 3) <> 'pg_'
+    AND NOT (nspname = ANY($1::text[]))
   ORDER BY nspname
 `;
 

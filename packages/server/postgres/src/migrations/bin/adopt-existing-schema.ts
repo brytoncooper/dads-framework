@@ -8,7 +8,7 @@ import { migrationInputFromEnvironment, migrationLog, reportMigrationFailure } f
  */
 async function adoptExistingSchema(): Promise<void> {
   const input = migrationInputFromEnvironment(process.env);
-  const outcome = await stampJournalWhenSchemaMatches(input.databaseUrl, input.workspace);
+  const outcome = await stampJournalWhenSchemaMatches(input.databaseUrl, input.workspace, input.journal);
   migrationLog.info(
     {
       event: "database.journal.adopt.complete",

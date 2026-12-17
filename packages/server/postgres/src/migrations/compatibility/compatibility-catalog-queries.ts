@@ -6,7 +6,7 @@
 export const USER_SCHEMAS = `
   SELECT * FROM pg_catalog.pg_namespace
   WHERE left(nspname, 3) <> 'pg_'
-    AND nspname NOT IN ('information_schema', 'dads_migration')
+    AND NOT (nspname = ANY($1::text[]))
 `;
 
 export const CATALOG_STATE = `

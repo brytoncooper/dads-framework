@@ -10,30 +10,36 @@ import type { DiscoveredDomainMigration } from "./domain-migration.js";
 import { fileSha256 } from "./migration-checksum.js";
 import { NodePgMigrationJournalError } from "./migration-journal-error.js";
 import {
+  relationExists,
+  resolveNodePgJournalConfig,
+  type NodePgJournalConfig,
+  type ResolvedNodePgJournalConfig,
+} from "./node-pg-journal.js";
+import { legacyFingerprint, readValidatedMigrationPlan } from "./read-validated-migration-plan.js";
+
+export {
+  DEFAULT_NODE_PG_JOURNAL_CONFIG,
   NODE_PG_APPLIED_TABLE,
   NODE_PG_CHECKSUM_STAGING_TABLE,
   NODE_PG_CHECKSUM_TABLE,
   NODE_PG_GRAPH_PROTOCOL,
   NODE_PG_JOURNAL_SCHEMA,
-  relationExists,
-} from "./node-pg-journal.js";
-import { legacyFingerprint, readValidatedMigrationPlan } from "./read-validated-migration-plan.js";
-
-export {
-  NODE_PG_APPLIED_TABLE,
-  NODE_PG_CHECKSUM_STAGING_TABLE,
-  NODE_PG_CHECKSUM_TABLE,
-  NODE_PG_JOURNAL_SCHEMA,
+  resolveNodePgJournalConfig,
+  type NodePgJournalConfig,
+  type ResolvedNodePgJournalConfig,
 } from "./node-pg-journal.js";
 
 export type NodePgMigrationRunnerInput = {
   databaseUrl: string;
   workspace: MigrationWorkspace;
+  /** Optional custom journal schema, tables, trigger, and protocol marker (defaults to `dads_*`). */
+  journal?: NodePgJournalConfig;
 };
 
 export { NodePgMigrationJournalError } from "./migration-journal-error.js";
 
 export async function stampNodePgJournalAsApplied(input: NodePgMigrationRunnerInput): Promise<void> {
+  const journal = resolveNodePgJournalConfig(input.journal);
   const discovered = await discoverDomainMigrations({
     workspace: input.workspace,
   });
@@ -48,29 +54,29 @@ export async function stampNodePgJournalAsApplied(input: NodePgMigrationRunnerIn
   try {
     await lockMigrations(client);
     await stampMigrationActor(client);
-    await ensureChecksumJournal(client);
-    await ensureAppliedJournal(client);
+    await ensureChecksumJournal(client, journal);
+    await ensureAppliedJournal(client, journal);
     await client.query("BEGIN");
     for (const migration of discovered) {
       await client.query(
-        `INSERT INTO "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_TABLE}" (name, sha256, applied_at)
+        `INSERT INTO "${journal.journalSchema}"."${journal.checksumTable}" (name, sha256, applied_at)
          VALUES ($1, $2, NOW())
          ON CONFLICT (name) DO NOTHING`,
         [migration.journalName, await fileSha256(migration.filePath)],
       );
       await client.query(
-        `INSERT INTO "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_APPLIED_TABLE}" (name, run_on)
+        `INSERT INTO "${journal.journalSchema}"."${journal.appliedTable}" (name, run_on)
          SELECT $1::varchar, NOW()
          WHERE NOT EXISTS (
            SELECT 1
-           FROM "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_APPLIED_TABLE}"
+           FROM "${journal.journalSchema}"."${journal.appliedTable}"
            WHERE name = $1::varchar
          )`,
         [migration.journalName],
       );
     }
     await client.query("COMMIT");
-    await installChecksumTrigger(client);
+    await installChecksumTrigger(client, journal);
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -80,6 +86,7 @@ export async function stampNodePgJournalAsApplied(input: NodePgMigrationRunnerIn
 }
 
 export async function runNodePgMigrations(input: NodePgMigrationRunnerInput): Promise<void> {
+  const journal = resolveNodePgJournalConfig(input.journal);
   const discovered = await discoverDomainMigrations({
     workspace: input.workspace,
   });
@@ -87,13 +94,13 @@ export async function runNodePgMigrations(input: NodePgMigrationRunnerInput): Pr
   try {
     await lockMigrations(client);
     await stampMigrationActor(client);
-    const { pending, protocolApplied } = await readValidatedMigrationPlan(client, discovered);
+    const { pending, protocolApplied } = await readValidatedMigrationPlan(client, discovered, journal);
     if (pending.length === 0) {
       return;
     }
 
-    await ensureChecksumJournal(client);
-    await stagePendingChecksums(client, pending);
+    await ensureChecksumJournal(client, journal);
+    await stagePendingChecksums(client, pending, journal);
     const legacy = discovered.filter((migration) => migration.dependsOn === undefined);
     if (pending.some((migration) => migration.dependsOn === undefined))
       await runner({
@@ -101,8 +108,8 @@ export async function runNodePgMigrations(input: NodePgMigrationRunnerInput): Pr
         dir: legacy.map((migration) => migration.filePath),
         useGlob: true,
         direction: "up",
-        migrationsTable: NODE_PG_APPLIED_TABLE,
-        migrationsSchema: NODE_PG_JOURNAL_SCHEMA,
+        migrationsTable: journal.appliedTable,
+        migrationsSchema: journal.journalSchema,
         createMigrationsSchema: true,
         checkOrder: true,
         singleTransaction: true,
@@ -112,10 +119,10 @@ export async function runNodePgMigrations(input: NodePgMigrationRunnerInput): Pr
     const graph = pending.filter((migration) => migration.dependsOn !== undefined);
     if (graph.length > 0) {
       await client.query(
-        `INSERT INTO "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_STAGING_TABLE}" (name, sha256) VALUES ($1, $2)`,
-        [NODE_PG_GRAPH_PROTOCOL, await legacyFingerprint(discovered)],
+        `INSERT INTO "${journal.journalSchema}"."${journal.stagingTable}" (name, sha256) VALUES ($1, $2)`,
+        [journal.protocolMarker, await legacyFingerprint(discovered)],
       );
-      await applyGraphMigrations(client, graph, protocolApplied);
+      await applyGraphMigrations(client, graph, protocolApplied, journal);
     }
   } finally {
     await client.end();
@@ -147,30 +154,30 @@ async function lockMigrations(client: Client): Promise<void> {
   }
 }
 
-async function ensureChecksumJournal(client: Client): Promise<void> {
-  await client.query(`CREATE SCHEMA IF NOT EXISTS "${NODE_PG_JOURNAL_SCHEMA}"`);
+async function ensureChecksumJournal(client: Client, journal: ResolvedNodePgJournalConfig): Promise<void> {
+  await client.query(`CREATE SCHEMA IF NOT EXISTS "${journal.journalSchema}"`);
   await client.query(
-    `CREATE TABLE IF NOT EXISTS "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_TABLE}" (
+    `CREATE TABLE IF NOT EXISTS "${journal.journalSchema}"."${journal.checksumTable}" (
       name varchar(255) PRIMARY KEY,
       sha256 varchar(64) NOT NULL,
       applied_at timestamptz NOT NULL
     )`,
   );
   await client.query(
-    `CREATE TABLE IF NOT EXISTS "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_STAGING_TABLE}" (
+    `CREATE TABLE IF NOT EXISTS "${journal.journalSchema}"."${journal.stagingTable}" (
       name varchar(255) PRIMARY KEY,
       sha256 varchar(64) NOT NULL
     )`,
   );
   await client.query(
-    `CREATE OR REPLACE FUNCTION "${NODE_PG_JOURNAL_SCHEMA}".write_node_pg_checksum()
+    `CREATE OR REPLACE FUNCTION "${journal.journalSchema}".write_node_pg_checksum()
      RETURNS trigger
      LANGUAGE plpgsql
      AS $$
      BEGIN
-       INSERT INTO "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_TABLE}" (name, sha256, applied_at)
+       INSERT INTO "${journal.journalSchema}"."${journal.checksumTable}" (name, sha256, applied_at)
        SELECT name, sha256, NOW()
-       FROM "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_STAGING_TABLE}"
+       FROM "${journal.journalSchema}"."${journal.stagingTable}"
        WHERE name = NEW.name;
        IF NOT FOUND THEN
          RAISE EXCEPTION 'missing checksum staging for %', NEW.name;
@@ -181,24 +188,28 @@ async function ensureChecksumJournal(client: Client): Promise<void> {
   );
 }
 
-async function stagePendingChecksums(client: Client, pending: readonly DiscoveredDomainMigration[]): Promise<void> {
-  await client.query(`TRUNCATE "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_STAGING_TABLE}"`);
+async function stagePendingChecksums(
+  client: Client,
+  pending: readonly DiscoveredDomainMigration[],
+  journal: ResolvedNodePgJournalConfig,
+): Promise<void> {
+  await client.query(`TRUNCATE "${journal.journalSchema}"."${journal.stagingTable}"`);
   for (const migration of pending) {
     await client.query(
-      `INSERT INTO "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_STAGING_TABLE}" (name, sha256)
+      `INSERT INTO "${journal.journalSchema}"."${journal.stagingTable}" (name, sha256)
        VALUES ($1, $2)`,
       [migration.journalName, await fileSha256(migration.filePath)],
     );
   }
 
-  await ensureAppliedJournal(client);
-  await installChecksumTrigger(client);
+  await ensureAppliedJournal(client, journal);
+  await installChecksumTrigger(client, journal);
 }
 
-async function ensureAppliedJournal(client: Client): Promise<void> {
-  if (!(await relationExists(client, NODE_PG_JOURNAL_SCHEMA, NODE_PG_APPLIED_TABLE))) {
+async function ensureAppliedJournal(client: Client, journal: ResolvedNodePgJournalConfig): Promise<void> {
+  if (!(await relationExists(client, journal.journalSchema, journal.appliedTable))) {
     await client.query(
-      `CREATE TABLE "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_APPLIED_TABLE}" (
+      `CREATE TABLE "${journal.journalSchema}"."${journal.appliedTable}" (
         id SERIAL PRIMARY KEY,
         name varchar(255) NOT NULL,
         run_on timestamp NOT NULL
@@ -207,16 +218,16 @@ async function ensureAppliedJournal(client: Client): Promise<void> {
   }
 }
 
-async function installChecksumTrigger(client: Client): Promise<void> {
+async function installChecksumTrigger(client: Client, journal: ResolvedNodePgJournalConfig): Promise<void> {
   await client.query(
-    `DROP TRIGGER IF EXISTS dads_node_pg_checksums_on_apply
-     ON "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_APPLIED_TABLE}"`,
+    `DROP TRIGGER IF EXISTS "${journal.checksumTriggerName}"
+     ON "${journal.journalSchema}"."${journal.appliedTable}"`,
   );
   await client.query(
-    `CREATE TRIGGER dads_node_pg_checksums_on_apply
-     AFTER INSERT ON "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_APPLIED_TABLE}"
+    `CREATE TRIGGER "${journal.checksumTriggerName}"
+     AFTER INSERT ON "${journal.journalSchema}"."${journal.appliedTable}"
      FOR EACH ROW
-     EXECUTE FUNCTION "${NODE_PG_JOURNAL_SCHEMA}".write_node_pg_checksum()`,
+     EXECUTE FUNCTION "${journal.journalSchema}".write_node_pg_checksum()`,
   );
 }
 

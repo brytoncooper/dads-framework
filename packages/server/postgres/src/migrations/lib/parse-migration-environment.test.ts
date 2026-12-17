@@ -32,6 +32,38 @@ describe("release migration environment", () => {
     });
   });
 
+  it("parses optional journal overrides from DADS_MIGRATION_* environment variables", () => {
+    expect(
+      parseMigrationEnvironment({
+        DATABASE_URL: "postgresql://app:secret@postgres:5432/app",
+        DADS_MIGRATION_JOURNAL_SCHEMA: "command_migration",
+        DADS_MIGRATION_APPLIED_TABLE: "command_node_pg_migrations",
+        DADS_MIGRATION_CHECKSUM_TABLE: "command_node_pg_checksums",
+        DADS_MIGRATION_STAGING_TABLE: "command_node_pg_checksum_staging",
+        DADS_MIGRATION_PROTOCOL_MARKER: "__command_dependency_migration_graph_v1__",
+      }),
+    ).toEqual({
+      databaseUrl: "postgresql://app:secret@postgres:5432/app",
+      workspaceRoot: ".",
+      journal: {
+        journalSchema: "command_migration",
+        appliedTable: "command_node_pg_migrations",
+        checksumTable: "command_node_pg_checksums",
+        stagingTable: "command_node_pg_checksum_staging",
+        protocolMarker: "__command_dependency_migration_graph_v1__",
+      },
+    });
+  });
+
+  it("refuses invalid identifier values in DADS_MIGRATION_* environment variables", () => {
+    expect(() =>
+      parseMigrationEnvironment({
+        DATABASE_URL: "postgresql://app:secret@postgres:5432/app",
+        DADS_MIGRATION_JOURNAL_SCHEMA: "invalid-schema-name",
+      }),
+    ).toThrow(/Invalid PostgreSQL identifier for journalSchema/);
+  });
+
   it("keeps driver discriminants without logging sensitive messages", () => {
     const failure = Object.assign(new Error("password=do-not-log"), {
       code: "28P01",

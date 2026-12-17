@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PostgresClient as Client } from "../../index.js";
 
+import { NODE_PG_JOURNAL_SCHEMA } from "../lib/node-pg/node-pg-journal.js";
 import { CATALOG_STATE, USER_SCHEMAS } from "./compatibility-catalog-queries.js";
 
 const READ_FORMAT = {
@@ -32,11 +33,22 @@ export class UnsupportedMigrationCompatibilityReplicationStateError extends Erro
  * Physical OIDs and table-column positions are absent; generated internal FK
  * trigger names are represented by their constraint and trigger behavior.
  */
-export async function readMigrationCompatibilityState(client: Client): Promise<MigrationCompatibilityState> {
+export type ReadMigrationCompatibilityStateOptions = {
+  /** Additional schema names (such as a custom migration journal schema) to exclude from comparison. */
+  readonly excludedSchemas?: readonly string[];
+};
+
+export async function readMigrationCompatibilityState(
+  client: Client,
+  options?: ReadMigrationCompatibilityStateOptions,
+): Promise<MigrationCompatibilityState> {
   let failure: unknown;
   try {
     await refuseUnsupportedReplicationState(client);
-    return await withReadFormat(client, () => readCanonicalState(client));
+    const excludedSchemas = [
+      ...new Set(["information_schema", NODE_PG_JOURNAL_SCHEMA, ...(options?.excludedSchemas ?? [])]),
+    ];
+    return await withReadFormat(client, () => readCanonicalState(client, excludedSchemas));
   } catch (error) {
     if (error instanceof UnsupportedMigrationCompatibilityReplicationStateError) throw error;
     failure = error;
@@ -90,19 +102,25 @@ async function withReadFormat<T>(client: Client, read: () => Promise<T>): Promis
   }
 }
 
-async function readCanonicalState(client: Client): Promise<MigrationCompatibilityState> {
-  const schema = hashRows(await readCanonicalRows(client, CATALOG_STATE)).sha256;
+async function readCanonicalState(
+  client: Client,
+  excludedSchemas: readonly string[],
+): Promise<MigrationCompatibilityState> {
+  const schema = hashRows(await readCanonicalRows(client, CATALOG_STATE, [[...excludedSchemas]])).sha256;
   const relations = await client.query<{
     schema_name: string;
     relation_name: string;
     relation_kind: string;
-  }>(`
+  }>(
+    `
     SELECT n.nspname AS schema_name, c.relname AS relation_name, c.relkind AS relation_kind
     FROM pg_catalog.pg_class c JOIN (${USER_SCHEMAS}) n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('r', 'p', 'm', 'f', 'S')
       AND NOT (n.nspname = 'public' AND c.relname = 'audit_log')
     ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C"
-  `);
+  `,
+    [[...excludedSchemas]],
+  );
   const data: Record<string, { rows: number; sha256: string }> = {};
   for (const relation of relations.rows) {
     const name = `${quoteIdentifier(relation.schema_name)}.${quoteIdentifier(relation.relation_name)}`;
@@ -125,8 +143,8 @@ function sqlStateSuffix(error: unknown): string {
     : "";
 }
 
-async function readCanonicalRows(client: Client, query: string): Promise<readonly string[]> {
-  const result = await client.query<{ canonical: string }>(query);
+async function readCanonicalRows(client: Client, query: string, values?: unknown[]): Promise<readonly string[]> {
+  const result = await client.query<{ canonical: string }>(query, values);
   return result.rows.map(({ canonical }) => canonical);
 }
 

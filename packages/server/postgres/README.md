@@ -86,11 +86,13 @@ and preserves the original default schema. The root still exports
 
 ## Schema generation (`@dads-framework/postgres/schema-generate`)
 
-Introspect a migrated PostgreSQL database (`introspectPostgresCatalog`) and
-emit deterministic Drizzle table modules (`generateDatabaseTableFiles`,
-`introspectAndGenerateTables`). Each generated file opens with a header and a
-16-hex SHA-256 table fingerprint covering every column, constraint, index, and
-trigger—including retired columns omitted from the rendered Drizzle table.
+Introspect a migrated PostgreSQL database (`introspectPostgresCatalog`, accepting
+optional `schemas`, `excludeSchemas`, and `excludeTables` filters so custom
+migration journal schemas stay excluded) and emit deterministic Drizzle table
+modules (`generateDatabaseTableFiles`, `introspectAndGenerateTables`). Each
+generated file opens with a header and a 16-hex SHA-256 table fingerprint
+covering every column, constraint, index, and trigger—including retired columns
+omitted from the rendered Drizzle table.
 
 - `inferDefaultTableMetadata(table, outputDir)` derives a `camelCase` export
   symbol and `<outputDir>/<kebab-table>.tables.ts` path without requiring

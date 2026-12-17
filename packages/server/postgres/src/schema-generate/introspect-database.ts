@@ -27,6 +27,8 @@ export type CatalogQueryClient = {
   query(text: string, values?: unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
 };
 
+const DEFAULT_EXCLUDED_SCHEMAS: readonly string[] = ["pg_catalog", "information_schema", "pg_toast", "dads_migration"];
+
 const DEFAULT_EXCLUDED_TABLES: readonly string[] = [
   "pgmigrations",
   "dads_migrations",
@@ -37,6 +39,8 @@ const DEFAULT_EXCLUDED_TABLES: readonly string[] = [
 export type IntrospectPostgresCatalogOptions = {
   /** Restrict introspection to these schemas. Defaults to all non-system schemas. */
   readonly schemas?: readonly string[];
+  /** Additional schema names to exclude alongside system schemas and `dads_migration` (for example a custom migration journal schema). */
+  readonly excludeSchemas?: readonly string[];
   /** Additional table names to exclude alongside migration journal tables. */
   readonly excludeTables?: readonly string[];
 };
@@ -164,12 +168,19 @@ function appendGroupedEntry<T>(groups: Map<string, T[]>, key: string, value: T):
 async function queryIntrospectedSchemas(
   client: CatalogQueryClient,
   requestedSchemas?: readonly string[],
+  excludeSchemas?: readonly string[],
 ): Promise<readonly string[]> {
+  const excluded = [...new Set([...DEFAULT_EXCLUDED_SCHEMAS, ...(excludeSchemas ?? [])])];
   const result =
     requestedSchemas !== undefined
       ? await client.query(SELECT_FILTERED_SCHEMAS_SQL, [[...requestedSchemas]])
-      : await client.query(SELECT_USER_SCHEMAS_SQL);
-  return parseCatalogRows(schemaRowSchema, result.rows).map((row) => row.schema_name);
+      : await client.query(SELECT_USER_SCHEMAS_SQL, [excluded]);
+  const rows = parseCatalogRows(schemaRowSchema, result.rows).map((row) => row.schema_name);
+  if (requestedSchemas !== undefined && excludeSchemas !== undefined && excludeSchemas.length > 0) {
+    const excludeSet = new Set(excludeSchemas);
+    return rows.filter((schema) => !excludeSet.has(schema));
+  }
+  return rows;
 }
 
 async function queryIntrospectedEnums(
@@ -295,7 +306,7 @@ export async function introspectPostgresCatalog(
   client: CatalogQueryClient,
   options?: IntrospectPostgresCatalogOptions,
 ): Promise<CatalogSnapshot> {
-  const schemas = await queryIntrospectedSchemas(client, options?.schemas);
+  const schemas = await queryIntrospectedSchemas(client, options?.schemas, options?.excludeSchemas);
   if (schemas.length === 0) {
     return { schemas: [], enums: [], tables: [] };
   }

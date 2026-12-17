@@ -5,29 +5,30 @@ import type { DiscoveredDomainMigration } from "./domain-migration.js";
 import { fileSha256 } from "./migration-checksum.js";
 import { NodePgMigrationJournalError } from "./migration-journal-error.js";
 import {
-  NODE_PG_APPLIED_TABLE,
-  NODE_PG_CHECKSUM_TABLE,
-  NODE_PG_GRAPH_PROTOCOL,
-  NODE_PG_JOURNAL_SCHEMA,
   relationExists,
+  resolveNodePgJournalConfig,
+  type NodePgJournalConfig,
+  type ResolvedNodePgJournalConfig,
 } from "./node-pg-journal.js";
 import { planMigrationOrder } from "./plan-migration-order.js";
 
 export async function readValidatedMigrationPlan(
   client: Client,
   discovered: readonly DiscoveredDomainMigration[],
+  journal?: NodePgJournalConfig,
 ): Promise<{ pending: DiscoveredDomainMigration[]; protocolApplied: boolean }> {
-  const recordedApplied = await readAppliedJournal(client);
-  if (recordedApplied.filter((row) => row.name === NODE_PG_GRAPH_PROTOCOL).length > 1) {
+  const resolved = resolveNodePgJournalConfig(journal);
+  const recordedApplied = await readAppliedJournal(client, resolved);
+  if (recordedApplied.filter((row) => row.name === resolved.protocolMarker).length > 1) {
     throw new NodePgMigrationJournalError(
       "NODE_PG_MIGRATION_PROTOCOL_DUPLICATE",
-      NODE_PG_GRAPH_PROTOCOL,
+      resolved.protocolMarker,
       "the dependency migration protocol appears more than once in the applied journal",
     );
   }
-  const protocolApplied = recordedApplied.some((row) => row.name === NODE_PG_GRAPH_PROTOCOL);
-  const applied = recordedApplied.filter((row) => row.name !== NODE_PG_GRAPH_PROTOCOL);
-  const checksums = await readChecksumJournal(client);
+  const protocolApplied = recordedApplied.some((row) => row.name === resolved.protocolMarker);
+  const applied = recordedApplied.filter((row) => row.name !== resolved.protocolMarker);
+  const checksums = await readChecksumJournal(client, resolved);
   if (
     !protocolApplied &&
     applied.some((row) =>
@@ -36,17 +37,17 @@ export async function readValidatedMigrationPlan(
   ) {
     throw new NodePgMigrationJournalError(
       "NODE_PG_MIGRATION_PROTOCOL_MISSING",
-      NODE_PG_GRAPH_PROTOCOL,
+      resolved.protocolMarker,
       "applied dependency migrations have no protocol fence",
     );
   }
   if (
     protocolApplied &&
-    checksums.find((row) => row.name === NODE_PG_GRAPH_PROTOCOL)?.sha256 !== (await legacyFingerprint(discovered))
+    checksums.find((row) => row.name === resolved.protocolMarker)?.sha256 !== (await legacyFingerprint(discovered))
   ) {
     throw new NodePgMigrationJournalError(
       "NODE_PG_MIGRATION_LEGACY_HISTORY_CHANGED",
-      NODE_PG_GRAPH_PROTOCOL,
+      resolved.protocolMarker,
       "legacy migration history differs from the sealed dependency graph baseline",
     );
   }
@@ -69,22 +70,25 @@ export async function legacyFingerprint(discovered: readonly DiscoveredDomainMig
   return createHash("sha256").update(JSON.stringify(legacy)).digest("hex");
 }
 
-async function readAppliedJournal(client: Client): Promise<{ name: string }[]> {
-  if (!(await relationExists(client, NODE_PG_JOURNAL_SCHEMA, NODE_PG_APPLIED_TABLE))) {
+async function readAppliedJournal(client: Client, journal: ResolvedNodePgJournalConfig): Promise<{ name: string }[]> {
+  if (!(await relationExists(client, journal.journalSchema, journal.appliedTable))) {
     return [];
   }
   const result = await client.query<{ name: string }>(
-    `SELECT name FROM "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_APPLIED_TABLE}" ORDER BY run_on, id`,
+    `SELECT name FROM "${journal.journalSchema}"."${journal.appliedTable}" ORDER BY run_on, id`,
   );
   return result.rows;
 }
 
-async function readChecksumJournal(client: Client): Promise<{ name: string; sha256: string }[]> {
-  if (!(await relationExists(client, NODE_PG_JOURNAL_SCHEMA, NODE_PG_CHECKSUM_TABLE))) {
+async function readChecksumJournal(
+  client: Client,
+  journal: ResolvedNodePgJournalConfig,
+): Promise<{ name: string; sha256: string }[]> {
+  if (!(await relationExists(client, journal.journalSchema, journal.checksumTable))) {
     return [];
   }
   const result = await client.query<{ name: string; sha256: string }>(
-    `SELECT name, sha256 FROM "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_CHECKSUM_TABLE}" ORDER BY name`,
+    `SELECT name, sha256 FROM "${journal.journalSchema}"."${journal.checksumTable}" ORDER BY name`,
   );
   return result.rows;
 }

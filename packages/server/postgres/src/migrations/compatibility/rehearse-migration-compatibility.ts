@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectPostgresClient } from "../../index.js";
 
-import { discoverDomainMigrations, type MigrationWorkspace, runNodePgMigrations } from "../index.js";
+import {
+  discoverDomainMigrations,
+  resolveNodePgJournalConfig,
+  runNodePgMigrations,
+  type MigrationWorkspace,
+  type NodePgJournalConfig,
+} from "../index.js";
 
 import { planMigrationCompatibility } from "./plan-migration-compatibility.js";
 import { readMigrationCompatibilityState } from "./read-migration-compatibility-state.js";
@@ -37,6 +43,7 @@ export async function rehearseMigrationCompatibility(input: {
   workspace: MigrationWorkspace;
   baselineNames: readonly string[];
   postgres: RehearsalPostgres;
+  journal?: NodePgJournalConfig;
 }): Promise<MigrationCompatibilityResult> {
   const migrations = await discoverDomainMigrations({
     workspace: input.workspace,
@@ -68,6 +75,7 @@ export async function rehearseMigrationCompatibility(input: {
 type RehearsalInput = {
   workspace: MigrationWorkspace;
   postgres: RehearsalPostgres;
+  journal?: NodePgJournalConfig;
 };
 
 type AppliedBaseline = {
@@ -89,10 +97,11 @@ async function applyBaseline(
   await runNodePgMigrations({
     databaseUrl: database.url,
     workspace: { ...input.workspace, root },
+    ...(input.journal === undefined ? {} : { journal: input.journal }),
   });
   return {
     name: database.name,
-    state: await readState(database.url),
+    state: await readState(database.url, input.journal),
     cluster: await input.postgres.clusterFingerprint(),
   };
 }
@@ -115,13 +124,14 @@ async function replayEveryOrder(
       await runNodePgMigrations({
         databaseUrl: database.url,
         workspace: { ...input.workspace, root },
+        ...(input.journal === undefined ? {} : { journal: input.journal }),
       });
     }
     if ((await input.postgres.clusterFingerprint()) !== baseline.cluster)
       throw new Error(
         "pending migrations change cluster roles/settings; use a dedicated fresh-cluster rehearsal before deployment",
       );
-    const state = await readState(database.url);
+    const state = await readState(database.url, input.journal);
     if (reference !== undefined && JSON.stringify(reference) !== JSON.stringify(state))
       throw new Error(
         `migration compatibility differs for arrival order ${order.join(" -> ")}; declare the actual prerequisite and verify retained data`,
@@ -130,10 +140,11 @@ async function replayEveryOrder(
   }
 }
 
-async function readState(databaseUrl: string): Promise<CompatibilityState> {
+async function readState(databaseUrl: string, journal?: NodePgJournalConfig): Promise<CompatibilityState> {
+  const resolved = resolveNodePgJournalConfig(journal);
   const client = await connectPostgresClient(databaseUrl);
   try {
-    return await readMigrationCompatibilityState(client);
+    return await readMigrationCompatibilityState(client, { excludedSchemas: [resolved.journalSchema] });
   } finally {
     await client.end();
   }

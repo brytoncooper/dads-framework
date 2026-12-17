@@ -4,10 +4,11 @@ import { connectPostgresClient, type PostgresClient as Client } from "../../inde
 import { journalStampDecision } from "./logic/journal-stamp-decision.js";
 import { siblingDatabaseUrl } from "./logic/sibling-database-url.js";
 import {
-  NODE_PG_APPLIED_TABLE,
-  NODE_PG_JOURNAL_SCHEMA,
+  resolveNodePgJournalConfig,
   runNodePgMigrations,
   stampNodePgJournalAsApplied,
+  type NodePgJournalConfig,
+  type ResolvedNodePgJournalConfig,
 } from "./node-pg/run-node-pg-migrations.js";
 import { publicSchemaFingerprint, publicTableCount } from "./public-schema-fingerprint.js";
 
@@ -24,24 +25,26 @@ export class EquivalentSchemaMismatchError extends Error {
 export async function stampJournalWhenSchemaMatches(
   databaseUrl: string,
   workspace: MigrationWorkspace,
+  journal?: NodePgJournalConfig,
 ): Promise<"skipped" | "stamped"> {
+  const resolvedJournal = resolveNodePgJournalConfig(journal);
   const live = await connectPostgresClient(databaseUrl);
   try {
     const decision = journalStampDecision({
-      appliedCount: await appliedJournalCount(live),
+      appliedCount: await appliedJournalCount(live, resolvedJournal),
       publicTableCount: await publicTableCount(live),
     });
     if (decision === "skip") {
       return "skipped";
     }
 
-    const expected = await expectedJournalFingerprint(databaseUrl, workspace);
+    const expected = await expectedJournalFingerprint(databaseUrl, workspace, resolvedJournal);
     const actual = await publicSchemaFingerprint(live);
     if (actual !== expected) {
       throw new EquivalentSchemaMismatchError();
     }
 
-    await stampNodePgJournalAsApplied({ databaseUrl, workspace });
+    await stampNodePgJournalAsApplied({ databaseUrl, workspace, journal: resolvedJournal });
     await live.query("DROP SCHEMA IF EXISTS drizzle CASCADE");
     return "stamped";
   } finally {
@@ -49,7 +52,11 @@ export async function stampJournalWhenSchemaMatches(
   }
 }
 
-async function expectedJournalFingerprint(databaseUrl: string, workspace: MigrationWorkspace): Promise<string> {
+async function expectedJournalFingerprint(
+  databaseUrl: string,
+  workspace: MigrationWorkspace,
+  journal: ResolvedNodePgJournalConfig,
+): Promise<string> {
   const shadowName = `dads_adopt_${randomBytes(8).toString("hex")}`;
   await createSiblingDatabase(databaseUrl, shadowName);
   const shadowUrl = siblingDatabaseUrl(databaseUrl, shadowName);
@@ -57,6 +64,7 @@ async function expectedJournalFingerprint(databaseUrl: string, workspace: Migrat
     await runNodePgMigrations({
       databaseUrl: shadowUrl,
       workspace,
+      journal,
     });
     const shadow = await connectPostgresClient(shadowUrl);
     try {
@@ -87,16 +95,16 @@ async function dropSiblingDatabase(databaseUrl: string, databaseName: string): P
   }
 }
 
-async function appliedJournalCount(client: Client): Promise<number> {
+async function appliedJournalCount(client: Client, journal: ResolvedNodePgJournalConfig): Promise<number> {
   const existing = await client.query<{ exists: boolean }>(`SELECT to_regclass($1) IS NOT NULL AS exists`, [
-    `${NODE_PG_JOURNAL_SCHEMA}.${NODE_PG_APPLIED_TABLE}`,
+    `"${journal.journalSchema}"."${journal.appliedTable}"`,
   ]);
   if (existing.rows[0]?.exists !== true) {
     return 0;
   }
   const appliedCount = await client.query<{ count: string }>(
     `SELECT COUNT(*)::text AS count
-     FROM "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_APPLIED_TABLE}"`,
+     FROM "${journal.journalSchema}"."${journal.appliedTable}"`,
   );
   return Number(appliedCount.rows[0]?.count ?? 0);
 }

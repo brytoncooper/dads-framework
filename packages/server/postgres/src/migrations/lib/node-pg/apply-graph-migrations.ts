@@ -3,7 +3,11 @@ import type { PostgresClient as Client, PostgresQueryConfig as QueryConfig } fro
 import { applyConcurrentIndexMigration } from "./apply-concurrent-index-migration.js";
 import type { DiscoveredDomainMigration } from "./domain-migration.js";
 import { NodePgMigrationJournalError } from "./migration-journal-error.js";
-import { NODE_PG_APPLIED_TABLE, NODE_PG_GRAPH_PROTOCOL, NODE_PG_JOURNAL_SCHEMA } from "./node-pg-journal.js";
+import {
+  resolveNodePgJournalConfig,
+  type NodePgJournalConfig,
+  type ResolvedNodePgJournalConfig,
+} from "./node-pg-journal.js";
 
 /**
  * The protocol fence, DDL, applied rows and trigger-written checksums commit
@@ -17,18 +21,20 @@ export async function applyGraphMigrations(
   client: Client,
   pending: readonly DiscoveredDomainMigration[],
   protocolApplied: boolean,
+  journal?: NodePgJournalConfig,
 ): Promise<void> {
+  const resolved = resolveNodePgJournalConfig(journal);
   let recordProtocol = !protocolApplied;
   for (const batch of splitIntoTransactions(pending)) {
     const [only] = batch;
     if (batch.length === 1 && only?.buildsIndexesConcurrently === true) {
       const writeProtocol = recordProtocol;
-      await applyConcurrentIndexMigration(client, only, async (journal) => {
-        if (writeProtocol) await recordApplied(journal, NODE_PG_GRAPH_PROTOCOL);
-        await recordApplied(journal, only.journalName);
+      await applyConcurrentIndexMigration(client, only, async (journalClient) => {
+        if (writeProtocol) await recordApplied(journalClient, resolved.protocolMarker, resolved);
+        await recordApplied(journalClient, only.journalName, resolved);
       });
     } else {
-      await applyBatch(client, batch, recordProtocol);
+      await applyBatch(client, batch, recordProtocol, resolved);
     }
     recordProtocol = false;
   }
@@ -57,10 +63,11 @@ async function applyBatch(
   client: Client,
   batch: readonly DiscoveredDomainMigration[],
   recordProtocol: boolean,
+  journal: ResolvedNodePgJournalConfig,
 ): Promise<void> {
   await client.query("BEGIN");
   try {
-    if (recordProtocol) await recordApplied(client, NODE_PG_GRAPH_PROTOCOL);
+    if (recordProtocol) await recordApplied(client, journal.protocolMarker, journal);
     const database = {
       query: client.query.bind(client),
       select: async (query: string | QueryConfig, values?: unknown[]): Promise<unknown[]> =>
@@ -83,7 +90,7 @@ async function applyBatch(
       for (const statement of builder.getSqlSteps()) {
         await client.query(statement);
       }
-      await recordApplied(client, migration.journalName);
+      await recordApplied(client, migration.journalName, journal);
     }
     await client.query("COMMIT");
   } catch (error) {
@@ -92,9 +99,9 @@ async function applyBatch(
   }
 }
 
-async function recordApplied(client: Client, name: string): Promise<void> {
+async function recordApplied(client: Client, name: string, journal: ResolvedNodePgJournalConfig): Promise<void> {
   await client.query(
-    `INSERT INTO "${NODE_PG_JOURNAL_SCHEMA}"."${NODE_PG_APPLIED_TABLE}" (name, run_on) VALUES ($1, NOW())`,
+    `INSERT INTO "${journal.journalSchema}"."${journal.appliedTable}" (name, run_on) VALUES ($1, NOW())`,
     [name],
   );
 }

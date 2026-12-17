@@ -1,4 +1,5 @@
 import type { MigrationWorkspace } from "./node-pg/migration-workspace.js";
+import type { NodePgJournalConfig } from "./node-pg/node-pg-journal.js";
 import { runNodePgMigrations } from "./node-pg/run-node-pg-migrations.js";
 import { stampJournalWhenSchemaMatches } from "./stamp-journal-when-schema-matches.js";
 
@@ -9,11 +10,13 @@ export type MigrationLog = {
 export type RunDatabaseMigrationsInput = {
   readonly databaseUrl: string;
   readonly workspace: MigrationWorkspace;
+  /** Optional custom journal schema, tables, trigger, and protocol marker (defaults to `dads_*`). */
+  readonly journal?: NodePgJournalConfig;
 };
 
 /** Applies pending node-pg migrations. Stamps a leftover equal schema once. */
 export async function runDatabaseMigrations(input: RunDatabaseMigrationsInput, log: MigrationLog): Promise<void> {
-  const outcome = await stampJournalWhenSchemaMatches(input.databaseUrl, input.workspace);
+  const outcome = await stampJournalWhenSchemaMatches(input.databaseUrl, input.workspace, input.journal);
   if (outcome === "stamped") {
     log.info(
       {
@@ -26,6 +29,7 @@ export async function runDatabaseMigrations(input: RunDatabaseMigrationsInput, l
   await runNodePgMigrations({
     databaseUrl: input.databaseUrl,
     workspace: input.workspace,
+    ...(input.journal === undefined ? {} : { journal: input.journal }),
   });
   log.info(
     {

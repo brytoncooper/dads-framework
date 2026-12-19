@@ -10,7 +10,7 @@ import {
   readSchemaKeyedDeclaration,
   tableModuleInput,
 } from "./schema-keyed-coverage.js";
-import { privateDatabaseName } from "./verify-schema-keyed-suite.js";
+import { privateDatabaseName, resolveSchemaKeyedJournalSchema } from "./verify-schema-keyed-suite.js";
 
 const ORDERS = "apps/example/domains/orders/server/src/lib/database/generated-tables";
 const FACILITIES = "apps/example/domains/facilities/server/src/lib/database/generated-tables";
@@ -91,6 +91,38 @@ describe("checkSchemaKeyedCoverage", () => {
     });
     expect(report.needsAllMigrations).toHaveLength(2);
     expect(describeCoverageFailure("domain-orders", report)).toContain('list "databaseMigrations" instead');
+  });
+
+  it("checks a configured custom migration journal schema when provided", () => {
+    const report = checkSchemaKeyedCoverage({
+      declaration: ordersSuite,
+      tableOwners: owners,
+      touched: [
+        {
+          schemaName: "command_migration",
+          tableName: "command_node_pg_migrations",
+        },
+      ],
+      unmigratedDatabases: 0,
+      migrationJournalSchema: "command_migration",
+    });
+    expect(report.needsAllMigrations).toEqual([
+      "it read the migration journal (command_migration.command_node_pg_migrations)",
+    ]);
+    expect(describeCoverageFailure("domain-orders", report)).toContain('list "databaseMigrations" instead');
+  });
+});
+
+describe("resolveSchemaKeyedJournalSchema", () => {
+  it("prefers an explicit override, then DADS_MIGRATION_JOURNAL_SCHEMA, ignoring blank values", () => {
+    expect(resolveSchemaKeyedJournalSchema({})).toBeUndefined();
+    expect(resolveSchemaKeyedJournalSchema({ DADS_MIGRATION_JOURNAL_SCHEMA: "   " })).toBeUndefined();
+    expect(resolveSchemaKeyedJournalSchema({ DADS_MIGRATION_JOURNAL_SCHEMA: " command_migration " })).toBe(
+      "command_migration",
+    );
+    expect(
+      resolveSchemaKeyedJournalSchema({ DADS_MIGRATION_JOURNAL_SCHEMA: "command_migration" }, "override_schema"),
+    ).toBe("override_schema");
   });
 });
 

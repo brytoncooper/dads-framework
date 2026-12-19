@@ -17,14 +17,13 @@
  * (docs/testing/speed.md#schema-keyed-integration-suites).
  */
 
+import { NODE_PG_JOURNAL_SCHEMA } from "../../migrations/lib/node-pg/node-pg-journal.js";
+
 /** The named input that marks a project's `test:integration` as schema-keyed. */
 export const SCHEMA_KEYED_INPUT = "databaseSharedState";
 
 /** The input a suite that reads the migrations themselves must hash instead. */
 export const ALL_MIGRATIONS_INPUT = "databaseMigrations";
-
-/** The migration runner records its journal in this schema. */
-const MIGRATION_JOURNAL_SCHEMA = "dads_migration";
 
 const TABLE_MODULE_GLOB = /^\{workspaceRoot\}\/(.+\/generated-tables)\/\*\.tables\.ts$/;
 
@@ -63,6 +62,8 @@ export type CoverageInput = {
   readonly touched: readonly TouchedTable[];
   /** Private databases this run created WITHOUT the migrated template. */
   readonly unmigratedDatabases: number;
+  /** Schema holding the migration journal (defaults to {@link NODE_PG_JOURNAL_SCHEMA}). */
+  readonly migrationJournalSchema?: string;
 };
 
 export type CoverageReport = {
@@ -85,8 +86,9 @@ export function checkSchemaKeyedCoverage(input: CoverageInput): CoverageReport {
       `it built ${String(input.unmigratedDatabases)} database(s) from the migrations itself (startUnmigratedTestPostgres)`,
     );
   }
+  const journalSchema = input.migrationJournalSchema ?? NODE_PG_JOURNAL_SCHEMA;
   for (const table of input.touched) {
-    if (table.schemaName === MIGRATION_JOURNAL_SCHEMA) {
+    if (table.schemaName === journalSchema) {
       needsAllMigrations.push(`it read the migration journal (${table.schemaName}.${table.tableName})`);
       continue;
     }

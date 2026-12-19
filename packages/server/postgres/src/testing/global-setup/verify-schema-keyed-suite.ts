@@ -27,6 +27,16 @@ export const RECORD_SCHEMA_KEYED_REACH = "RECORD_SCHEMA_KEYED_REACH";
 const PROJECT_ROOTS = ["apps", "libs", "packages", "tests", "tools"] as const;
 const SKIPPED_FOLDERS = new Set(["node_modules", "dist", ".nx", "tmp"]);
 
+/** Resolves an optional custom migration journal schema for schema-keyed teardown checks. */
+export function resolveSchemaKeyedJournalSchema(
+  env: Readonly<Record<string, string | undefined>>,
+  override?: string,
+): string | undefined {
+  const raw = override ?? env["DADS_MIGRATION_JOURNAL_SCHEMA"];
+  const trimmed = raw?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+}
+
 /** `test_<prefix>_m_<uuid>` from the template, `test_<prefix>_u_<uuid>` without. */
 export function privateDatabaseName(prefix: string | undefined, migrated: boolean, unique: string): string {
   return prefix === undefined || prefix === "" ? `test_${unique}` : `test_${prefix}_${migrated ? "m" : "u"}_${unique}`;
@@ -49,6 +59,7 @@ export async function verifySchemaKeyedSuite(input: {
   readonly prefix: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly workspaceRoot: string;
+  readonly migrationJournalSchema?: string;
 }): Promise<void> {
   const project = input.env["NX_TASK_TARGET_PROJECT"];
   if (project === undefined || input.env["NX_TASK_TARGET_TARGET"] !== "test:integration") {
@@ -59,11 +70,13 @@ export async function verifySchemaKeyedSuite(input: {
   if (!declaration.schemaKeyed && recordTo === undefined) return;
 
   const { touched, unmigratedDatabases } = await readTouchedTables(input.sharedUrl, input.prefix);
+  const migrationJournalSchema = resolveSchemaKeyedJournalSchema(input.env, input.migrationJournalSchema);
   const report = checkSchemaKeyedCoverage({
     declaration,
     tableOwners: readTableOwners(input.workspaceRoot),
     touched,
     unmigratedDatabases,
+    ...(migrationJournalSchema === undefined ? {} : { migrationJournalSchema }),
   });
 
   if (recordTo !== undefined) {

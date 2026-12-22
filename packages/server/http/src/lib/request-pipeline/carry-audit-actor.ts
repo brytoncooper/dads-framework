@@ -29,7 +29,7 @@ import type { SubjectRef } from "@dads-framework/access/runtime";
 import { rememberRequestActor } from "../request-log/request-outcome.js";
 import type { AccessDecision } from "./enforce-access.js";
 import { requestIdOf } from "./request-id.js";
-import type { SubjectImpersonation } from "./resolved-caller.js";
+import type { CallerImpersonation } from "./resolved-caller.js";
 
 /**
  * How a resolved request becomes an actor — what
@@ -41,14 +41,14 @@ export type AuditActorForSubject = (input: {
   readonly authenticatedSubject: SubjectRef | null;
   readonly requestId: string;
   /** A staff member signed in as `authenticatedSubject`. Absent for every other caller. */
-  readonly impersonation?: SubjectImpersonation;
+  readonly impersonation?: CallerImpersonation;
 }) => AuditActor;
 
 /** Who a settled request resolved to, on either side of the decision. */
 type ResolvedIdentity = {
   readonly subject: SubjectRef | null;
   readonly authenticatedSubject: SubjectRef | null;
-  readonly impersonation?: SubjectImpersonation;
+  readonly impersonation?: CallerImpersonation;
 };
 
 /**

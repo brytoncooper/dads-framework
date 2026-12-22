@@ -7,7 +7,7 @@ import type { Audience } from "../audience.js";
  * user, so access is decided exactly as it would be for them; this says who is
  * really at the keyboard.
  */
-export type SubjectImpersonation = {
+export type CallerImpersonation = {
   /** The staff member's own user id. */
   readonly actorUserId: string;
   /** The impersonation's id, 1 to 255 characters. */
@@ -21,7 +21,7 @@ export type SubjectImpersonation = {
  * the resolver leaves out is treated as absent: no impersonation, no audience.
  */
 export type ResolvedCaller = ResolvedSubject & {
-  readonly impersonation?: SubjectImpersonation;
+  readonly impersonation?: CallerImpersonation;
   /** The audiences this caller is in, matched against a route's `audience`. */
   readonly audiences?: readonly Audience[];
 };

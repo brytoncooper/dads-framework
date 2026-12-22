@@ -12,7 +12,7 @@ import { HttpWiringError } from "../http-errors.js";
 import type { ResourceIdSource, RouteAccess } from "../route/access.js";
 import { enforceScope } from "./enforce-scope.js";
 import { isTechnicalContextAbsent, resolveResourceId } from "./logic/read-request-source.js";
-import type { ResolvedCaller, SubjectImpersonation } from "./resolved-caller.js";
+import type { ResolvedCaller, CallerImpersonation } from "./resolved-caller.js";
 
 /**
  * The two ports access enforcement needs — structurally satisfied by the
@@ -144,7 +144,7 @@ export type AccessDecision =
       /** When the caller last signed in again on their session, when the resolver read one stamped so. */
       readonly sessionReauthenticatedAt?: Date;
       /** The staff member signed in as `authenticatedSubject`, when the resolver says one is. */
-      readonly impersonation?: SubjectImpersonation;
+      readonly impersonation?: CallerImpersonation;
       /** The audiences the resolver placed the caller in. */
       readonly audiences?: readonly Audience[];
     }
@@ -162,7 +162,7 @@ export type AccessDecision =
       /** Login identity the credential proved. */
       readonly authenticatedSubject: SubjectRef | null;
       /** The staff member signed in as `authenticatedSubject`, so a refusal names them too. */
-      readonly impersonation?: SubjectImpersonation;
+      readonly impersonation?: CallerImpersonation;
     };
 
 type AllowDecision = Extract<AccessDecision, { outcome: "allow" }>;
@@ -177,7 +177,7 @@ function allow(decision: Omit<AllowDecision, "outcome">): AllowDecision {
 function notFound(
   subject: SubjectRef | null,
   authenticatedSubject: SubjectRef | null,
-  impersonation: SubjectImpersonation | undefined,
+  impersonation: CallerImpersonation | undefined,
 ): NotFoundDecision {
   return {
     outcome: "not-found",
@@ -223,7 +223,7 @@ type AuthenticatedCaller = {
   readonly authMethod: AuthMethod | undefined;
   /** When the caller last signed in again on their session, when the resolver read one stamped so. */
   readonly sessionReauthenticatedAt: Date | undefined;
-  readonly impersonation: SubjectImpersonation | undefined;
+  readonly impersonation: CallerImpersonation | undefined;
   readonly audiences: readonly Audience[] | undefined;
 };
 

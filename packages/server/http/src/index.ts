@@ -42,7 +42,7 @@ export type {
 } from "./lib/request-pipeline/enforce-access.js";
 export { envelope } from "./lib/request-pipeline/envelope.js";
 export type { DataEnvelope } from "./lib/request-pipeline/envelope.js";
-export type { ResolvedCaller, SubjectImpersonation } from "./lib/request-pipeline/resolved-caller.js";
+export type { CallerImpersonation, ResolvedCaller } from "./lib/request-pipeline/resolved-caller.js";
 export { IMPERSONATION_REFUSED } from "./lib/request-pipeline/while-impersonating.js";
 export { type Audience, type AudienceRequirement, isInAudience } from "./lib/audience.js";
 export { installErrorHandling } from "./lib/request-pipeline/error-handler.js";

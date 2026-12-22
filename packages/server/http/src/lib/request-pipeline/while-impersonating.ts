@@ -2,7 +2,7 @@ import { forbidden } from "@dads-framework/core/errors";
 
 import type { WhileImpersonating } from "../route/capabilities.js";
 import { isWriteMethod } from "./logic/is-write-method.js";
-import type { SubjectImpersonation } from "./resolved-caller.js";
+import type { CallerImpersonation } from "./resolved-caller.js";
 
 /**
  * The one engine behind the `whileImpersonating` capability: a staff member
@@ -19,7 +19,7 @@ export const IMPERSONATION_REFUSED = "IMPERSONATION_REFUSED";
  * 403 and not a 404: the caller is staff, and needs the reason.
  */
 export function refuseWriteWhileImpersonating(input: {
-  readonly impersonation: SubjectImpersonation | undefined;
+  readonly impersonation: CallerImpersonation | undefined;
   readonly method: string;
   readonly whileImpersonating: WhileImpersonating | undefined;
 }): void {

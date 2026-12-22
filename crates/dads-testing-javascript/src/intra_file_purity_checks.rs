@@ -1,18 +1,22 @@
 //! Strict side-effect & load-throw checks for pure expressions:
 //! - Fresh-literal-only `Object.freeze(...)` (rejecting in-place freezing of shared bindings)
-//! - Primitive-literal-only implicit coercions (`TemplateLiteral`, `BinaryExpression`, `UnaryExpression`, `Symbol`)
+//! - Primitive-only implicit coercions (`BinaryExpression`, `UnaryExpression`, `Symbol`)
 //! - ECMAScript syntax validation for `new RegExp(pattern, flags)`
+//! - `new Set`/`new Map` over statically known iterables
 //! - Root-scope Temporal Dead Zone (TDZ) & unknown-global checks for top-level identifiers
 
 use crate::intra_file_purity::{PurityContext, expr_is_pure, unwrap_transparent_expr};
+use crate::static_values::{
+    entry_iteration_is_pure, expr_is_primitive, is_global_named, is_object_method,
+    is_pure_object_listing, iteration_is_pure, static_literal, static_string,
+};
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, BinaryExpression, BinaryOperator, CallExpression, Expression,
-    IdentifierReference, NewExpression, ObjectPropertyKind, TemplateLiteral, UnaryExpression,
-    UnaryOperator, VariableDeclarationKind,
+    Argument, BinaryExpression, BinaryOperator, CallExpression, Expression, IdentifierReference,
+    NewExpression, UnaryExpression, UnaryOperator, VariableDeclarationKind,
 };
-use oxc_parser::Parser;
+use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, SourceType};
 
@@ -108,37 +112,7 @@ pub(crate) fn identifier_is_tdz_safe(
     saw_decl
 }
 
-/// True only for primitive literals that cannot invoke user-defined `[Symbol.toPrimitive]`,
-/// `valueOf`, or `toString` and cannot throw BigInt mixing errors.
-pub(crate) fn expr_is_primitive_literal(expr: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
-    match unwrap_transparent_expr(expr) {
-        Expression::BooleanLiteral(_)
-        | Expression::NullLiteral(_)
-        | Expression::NumericLiteral(_)
-        | Expression::StringLiteral(_) => true,
-        Expression::Identifier(ident) => {
-            ident.name == "undefined" && is_unshadowed_global(semantic, "undefined")
-        }
-        Expression::UnaryExpression(u) => {
-            matches!(
-                u.operator,
-                UnaryOperator::UnaryPlus
-                    | UnaryOperator::UnaryNegation
-                    | UnaryOperator::BitwiseNot
-                    | UnaryOperator::LogicalNot
-            ) && expr_is_primitive_literal(&u.argument, semantic)
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn template_is_pure(tpl: &TemplateLiteral<'_>, ctx: &PurityContext<'_>) -> bool {
-    tpl.expressions
-        .iter()
-        .all(|expr| expr_is_primitive_literal(expr, ctx.semantic))
-}
-
-pub(crate) fn unary_is_pure(unary: &UnaryExpression<'_>, ctx: &PurityContext<'_>) -> bool {
+pub(crate) fn unary_is_pure<'a>(unary: &'a UnaryExpression<'a>, ctx: &PurityContext<'a>) -> bool {
     match unary.operator {
         UnaryOperator::Delete => false,
         UnaryOperator::LogicalNot | UnaryOperator::Void => expr_is_pure(&unary.argument, ctx),
@@ -163,85 +137,78 @@ pub(crate) fn unary_is_pure(unary: &UnaryExpression<'_>, ctx: &PurityContext<'_>
             other => expr_is_pure(other, ctx),
         },
         UnaryOperator::UnaryPlus | UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot => {
-            expr_is_primitive_literal(&unary.argument, ctx.semantic)
+            expr_is_primitive(&unary.argument, ctx)
         }
     }
 }
 
-pub(crate) fn binary_is_pure(binary: &BinaryExpression<'_>, ctx: &PurityContext<'_>) -> bool {
+pub(crate) fn binary_is_pure<'a>(
+    binary: &'a BinaryExpression<'a>,
+    ctx: &PurityContext<'a>,
+) -> bool {
     match binary.operator {
         BinaryOperator::StrictEquality | BinaryOperator::StrictInequality => {
             expr_is_pure(&binary.left, ctx) && expr_is_pure(&binary.right, ctx)
         }
         BinaryOperator::In | BinaryOperator::Instanceof => false,
-        _ => {
-            expr_is_primitive_literal(&binary.left, ctx.semantic)
-                && expr_is_primitive_literal(&binary.right, ctx.semantic)
-        }
+        _ => expr_is_primitive(&binary.left, ctx) && expr_is_primitive(&binary.right, ctx),
     }
 }
 
-pub(crate) fn is_pure_builtin_call(call: &CallExpression<'_>, ctx: &PurityContext<'_>) -> bool {
-    match unwrap_transparent_expr(&call.callee) {
-        Expression::Identifier(ident)
-            if ident.name == "Symbol" && is_unshadowed_global(ctx.semantic, "Symbol") =>
-        {
-            match call.arguments.as_slice() {
-                [] => true,
-                [arg] => arg
-                    .as_expression()
-                    .is_some_and(|expr| expr_is_primitive_literal(expr, ctx.semantic)),
-                _ => false,
-            }
-        }
-        Expression::StaticMemberExpression(member)
-            if member.property.name == "freeze"
-                && matches!(
-                    unwrap_transparent_expr(&member.object),
-                    Expression::Identifier(ident)
-                        if ident.name == "Object" && is_unshadowed_global(ctx.semantic, "Object")
-                ) =>
-        {
-            match call.arguments.as_slice() {
-                [] => true,
-                [arg] => arg
-                    .as_expression()
-                    .is_some_and(|expr| expr_is_fresh_pure_literal(expr, ctx)),
-                _ => false,
-            }
-        }
-        _ => false,
+/// Built-in calls that only allocate. `Symbol.for` is excluded: it writes the realm-wide registry.
+pub(crate) fn is_pure_builtin_call<'a>(
+    call: &'a CallExpression<'a>,
+    ctx: &PurityContext<'a>,
+) -> bool {
+    if is_global_named(&call.callee, "Symbol", ctx.semantic) {
+        return match call.arguments.as_slice() {
+            [] => true,
+            [arg] => arg
+                .as_expression()
+                .is_some_and(|expr| expr_is_primitive(expr, ctx)),
+            _ => false,
+        };
     }
+    if is_global_named(&call.callee, "RegExp", ctx.semantic) {
+        return is_pure_regexp_args(&call.arguments, ctx);
+    }
+    if is_object_method(call, &["freeze"], ctx.semantic) {
+        return match call.arguments.as_slice() {
+            [] => true,
+            [arg] => arg
+                .as_expression()
+                .is_some_and(|expr| expr_is_fresh_pure_value(expr, ctx)),
+            _ => false,
+        };
+    }
+    is_pure_object_listing(call, ctx)
 }
 
-/// True only for freshly allocated literals or primitives that `Object.freeze` cannot mutate
+/// True only for primitives and freshly allocated values that `Object.freeze` cannot mutate
 /// observably on any pre-existing binding (`Object.freeze(sharedObj)` is rejected).
-fn expr_is_fresh_pure_literal(expr: &Expression<'_>, ctx: &PurityContext<'_>) -> bool {
+fn expr_is_fresh_pure_value<'a>(expr: &'a Expression<'a>, ctx: &PurityContext<'a>) -> bool {
     match unwrap_transparent_expr(expr) {
+        Expression::CallExpression(call) => !call.optional && is_pure_builtin_call(call, ctx),
+        Expression::NewExpression(new_expr) => is_pure_builtin_new(new_expr, ctx),
         Expression::BooleanLiteral(_)
         | Expression::NullLiteral(_)
         | Expression::NumericLiteral(_)
         | Expression::BigIntLiteral(_)
         | Expression::RegExpLiteral(_)
         | Expression::StringLiteral(_)
+        | Expression::TemplateLiteral(_)
         | Expression::ArrowFunctionExpression(_)
-        | Expression::FunctionExpression(_) => true,
-        Expression::ObjectExpression(obj) => obj.properties.iter().all(|prop| match prop {
-            ObjectPropertyKind::SpreadProperty(_) => false,
-            ObjectPropertyKind::ObjectProperty(p) => !p.computed && expr_is_pure(&p.value, ctx),
-        }),
-        Expression::ArrayExpression(arr) => arr.elements.iter().all(|el| match el {
-            ArrayExpressionElement::Elision(_) => true,
-            ArrayExpressionElement::SpreadElement(_) => false,
-            other => other.as_expression().is_some_and(|e| expr_is_pure(e, ctx)),
-        }),
-        Expression::CallExpression(call) => !call.optional && is_pure_builtin_call(call, ctx),
-        Expression::NewExpression(new_expr) => is_pure_builtin_new(new_expr, ctx),
+        | Expression::FunctionExpression(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrayExpression(_) => expr_is_pure(expr, ctx),
         _ => false,
     }
 }
 
-pub(crate) fn is_pure_builtin_new(new_expr: &NewExpression<'_>, ctx: &PurityContext<'_>) -> bool {
+pub(crate) fn is_pure_builtin_new<'a>(
+    new_expr: &'a NewExpression<'a>,
+    ctx: &PurityContext<'a>,
+) -> bool {
     let Expression::Identifier(callee) = unwrap_transparent_expr(&new_expr.callee) else {
         return false;
     };
@@ -250,40 +217,39 @@ pub(crate) fn is_pure_builtin_new(new_expr: &NewExpression<'_>, ctx: &PurityCont
         return false;
     }
     match name {
-        "RegExp" => is_pure_regexp_args(&new_expr.arguments),
-        "Set" | "Map" => is_pure_collection_args(&new_expr.arguments, ctx),
+        "RegExp" => is_pure_regexp_args(&new_expr.arguments, ctx),
+        "Set" => is_pure_collection_args(&new_expr.arguments, ctx, iteration_is_pure),
+        "Map" => is_pure_collection_args(&new_expr.arguments, ctx, entry_iteration_is_pure),
+        "WeakMap" | "WeakSet" => new_expr.arguments.is_empty(),
         _ => false,
     }
 }
 
-fn is_pure_regexp_args(arguments: &[Argument<'_>]) -> bool {
+fn is_pure_regexp_args<'a>(arguments: &'a [Argument<'a>], ctx: &PurityContext<'a>) -> bool {
     let (pattern, flags) = match arguments {
         [] => return true,
-        [arg0] => (arg0, None),
-        [arg0, arg1] => (arg0, Some(arg1)),
+        [pattern] => (pattern, None),
+        [pattern, flags] => (pattern, Some(flags)),
         _ => return false,
     };
-    let flags_str = match flags {
-        None => "",
-        Some(arg1) => {
-            let Some(Expression::StringLiteral(lit)) =
-                arg1.as_expression().map(unwrap_transparent_expr)
-            else {
-                return false;
-            };
-            lit.value.as_str()
-        }
+    let flags = match flags {
+        None => None,
+        Some(flags) => match flags.as_expression().and_then(|e| static_string(e, ctx)) {
+            Some(flags) if valid_regexp_flags(flags) => Some(flags),
+            _ => return false,
+        },
     };
-    if !valid_regexp_flags(flags_str) {
+    let Some(pattern) = pattern.as_expression() else {
         return false;
+    };
+    if let Some(Expression::RegExpLiteral(literal)) = static_literal(pattern, ctx) {
+        // Overriding flags re-parses the pattern, and `u`/`v` reject patterns that were legal.
+        return flags.is_none_or(|flags| {
+            valid_regexp_pattern_and_flags(literal.regex.pattern.text.as_str(), flags)
+        });
     }
-    match pattern.as_expression().map(unwrap_transparent_expr) {
-        Some(Expression::RegExpLiteral(_)) => true,
-        Some(Expression::StringLiteral(lit)) => {
-            valid_regexp_pattern_and_flags(lit.value.as_str(), flags_str)
-        }
-        _ => false,
-    }
+    static_string(pattern, ctx)
+        .is_some_and(|text| valid_regexp_pattern_and_flags(text, flags.unwrap_or("")))
 }
 
 fn valid_regexp_flags(flags: &str) -> bool {
@@ -330,7 +296,12 @@ fn valid_regexp_pattern_and_flags(pattern: &str, flags: &str) -> bool {
     };
     let source = format!("/{body}/{flags};");
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, &source, SourceType::mjs()).parse();
+    let parsed = Parser::new(&allocator, &source, SourceType::mjs())
+        .with_options(ParseOptions {
+            parse_regular_expression: true,
+            ..ParseOptions::default()
+        })
+        .parse();
     !parsed.panicked && parsed.diagnostics.is_empty()
 }
 
@@ -363,12 +334,16 @@ fn escape_unescaped_slashes(pattern: &str) -> String {
     out
 }
 
-fn is_pure_collection_args(arguments: &[Argument<'_>], ctx: &PurityContext<'_>) -> bool {
+fn is_pure_collection_args<'a>(
+    arguments: &'a [Argument<'a>],
+    ctx: &PurityContext<'a>,
+    source_is_pure: fn(&'a Expression<'a>, &PurityContext<'a>) -> bool,
+) -> bool {
     match arguments {
         [] => true,
-        [arg] => arg.as_expression().is_some_and(|expr| {
-            let inner = unwrap_transparent_expr(expr);
-            matches!(inner, Expression::ArrayExpression(_)) && expr_is_pure(inner, ctx)
+        [argument] => argument.as_expression().is_some_and(|source| {
+            matches!(unwrap_transparent_expr(source), Expression::NullLiteral(_))
+                || source_is_pure(source, ctx)
         }),
         _ => false,
     }

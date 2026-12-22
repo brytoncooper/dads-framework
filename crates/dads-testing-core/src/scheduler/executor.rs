@@ -173,6 +173,7 @@ impl TaskExecutor for LocalProcessExecutor {
             .map(|(index, member)| VitestBatchMember {
                 index,
                 id: member.id,
+                receipt_key: member.receipt_key,
                 selected_files: member.selected_files,
             })
             .collect();

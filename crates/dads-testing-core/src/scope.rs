@@ -1,11 +1,14 @@
 //! What changed, and who owns it: the request's scope resolved against git, plus the path
 //! ownership rules the planner reads it with.
 use crate::execute::{TestingError, message};
-use crate::git::{git_changed_paths, git_untracked_paths, resolve_git_ref};
+use crate::git::{
+    RepositoryPaths, git_changed_paths, git_untracked_scope_paths, read_git_file, resolve_git_ref,
+};
 use crate::graph::DependencyGraph;
 use crate::manifest::{FileNarrowing, Project, TestingManifest, validate_relative_path};
 use crate::protocol::{NativeRequest, ResolvedScope};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 const GIT_EMPTY_TREE_SHA1: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -38,6 +41,7 @@ fn resolve_base_ref(workspace_root: &Path, base: &str) -> Result<(String, bool),
 pub(crate) fn resolve_scope(
     request: &NativeRequest,
     workspace_root: &Path,
+    ignore_outside_root: bool,
 ) -> Result<ResolvedScope, TestingError> {
     if request.only {
         return Ok(ResolvedScope {
@@ -51,6 +55,7 @@ pub(crate) fn resolve_scope(
     if request.all {
         return Ok(all_scope(None, None));
     }
+    let repository = RepositoryPaths::resolve(workspace_root, ignore_outside_root)?;
     let mut paths = BTreeSet::new();
     let kind;
     let resolved_base;
@@ -66,7 +71,8 @@ pub(crate) fn resolve_scope(
             resolved_head = Some(head_sha);
             paths.extend(git_changed_paths(
                 workspace_root,
-                &["diff", "--name-status", "-z", base, head],
+                &repository,
+                &[base, head],
             )?);
             kind = "commit-to-commit";
         }
@@ -80,17 +86,16 @@ pub(crate) fn resolve_scope(
             resolved_head = Some(head_sha);
             paths.extend(git_changed_paths(
                 workspace_root,
-                &["diff", "--name-status", "-z", base, "HEAD"],
+                &repository,
+                &[base, "HEAD"],
             )?);
             paths.extend(git_changed_paths(
                 workspace_root,
-                &["diff", "--cached", "--name-status", "-z"],
+                &repository,
+                &["--cached"],
             )?);
-            paths.extend(git_changed_paths(
-                workspace_root,
-                &["diff", "--name-status", "-z"],
-            )?);
-            paths.extend(git_untracked_paths(workspace_root)?);
+            paths.extend(git_changed_paths(workspace_root, &repository, &[])?);
+            paths.extend(git_untracked_scope_paths(workspace_root, &repository)?);
             kind = "base-to-working-tree";
         }
         (None, None) => {
@@ -98,13 +103,11 @@ pub(crate) fn resolve_scope(
             resolved_head = Some(resolve_git_ref(workspace_root, "HEAD")?);
             paths.extend(git_changed_paths(
                 workspace_root,
-                &["diff", "--cached", "--name-status", "-z", "HEAD"],
+                &repository,
+                &["--cached", "HEAD"],
             )?);
-            paths.extend(git_changed_paths(
-                workspace_root,
-                &["diff", "--name-status", "-z", "HEAD"],
-            )?);
-            paths.extend(git_untracked_paths(workspace_root)?);
+            paths.extend(git_changed_paths(workspace_root, &repository, &["HEAD"])?);
+            paths.extend(git_untracked_scope_paths(workspace_root, &repository)?);
             kind = "working-tree";
         }
         (None, Some(_)) => return Err(TestingError::HeadWithoutBase),
@@ -116,6 +119,26 @@ pub(crate) fn resolve_scope(
         changed_paths: paths.into_iter().collect(),
         full_fallback: false,
     })
+}
+
+/// Reads a changed file as the scope's target sees it: from `head` when the scope compares two
+/// commits, otherwise from the working tree.
+pub(crate) fn read_target_file(
+    workspace_root: &Path,
+    scope: &ResolvedScope,
+    relative_path: &str,
+) -> Option<String> {
+    if scope.kind == "commit-to-commit" {
+        read_git_file(workspace_root, scope.head.as_deref()?, relative_path)
+    } else {
+        fs::read_to_string(workspace_root.join(relative_path)).ok()
+    }
+}
+
+/// Whether a changed path lies outside a nested workspace. Only a manifest that sets
+/// `workspace.ignoreOutsideRoot: false` ever sees one.
+pub(crate) fn is_outside_workspace(path: &str) -> bool {
+    path.starts_with("../")
 }
 
 /// A root of "." is the workspace itself, so it contains every workspace-relative path. Without

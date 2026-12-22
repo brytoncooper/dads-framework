@@ -54,6 +54,10 @@ export type ExplainedTask = {
   readonly confidence: string;
   readonly widened: boolean;
   readonly selectedFiles?: readonly string[];
+  /** The selected files a proven change reaches. */
+  readonly certainFiles?: readonly string[];
+  /** The selected files an uncertainty reaches. */
+  readonly widenedFiles?: readonly string[];
   readonly causes: readonly ExplanationCause[];
 };
 
@@ -131,7 +135,10 @@ export function renderPlanExplanation(explanation: PlanExplanation): string {
   }
   for (const task of explanation.tasks) {
     lines.push(renderTaskHeadline(task), `  because ${task.reasonText}`);
-    for (const file of task.selectedFiles ?? []) lines.push(`  file ${file}`);
+    const widenedFiles = new Set(task.widenedFiles);
+    for (const file of task.selectedFiles ?? []) {
+      lines.push(widenedFiles.has(file) ? `  file ${file} widened=yes` : `  file ${file}`);
+    }
     for (const cause of task.causes) lines.push(`  ${renderCause(cause)}`);
   }
   for (const issue of explanation.informational) {
@@ -287,7 +294,6 @@ function taskHeadFields(
   task: TestingTaskDecision,
   project: string | undefined,
 ): Omit<ExplainedTask, "reasonText" | "causes"> {
-  const files = task.selectedFiles;
   return {
     id: task.id,
     ...(project === undefined ? {} : { project }),
@@ -295,7 +301,16 @@ function taskHeadFields(
     reason: task.reason,
     confidence: task.confidence,
     widened: task.widened,
-    ...(files === undefined || files.length === 0 ? {} : { selectedFiles: files }),
+    ...fileLists(task),
+  };
+}
+
+function fileLists(task: TestingTaskDecision): Pick<ExplainedTask, "selectedFiles" | "certainFiles" | "widenedFiles"> {
+  const { selectedFiles = [], certainFiles = [], widenedFiles = [] } = task;
+  return {
+    ...(selectedFiles.length === 0 ? {} : { selectedFiles }),
+    ...(certainFiles.length === 0 ? {} : { certainFiles }),
+    ...(widenedFiles.length === 0 ? {} : { widenedFiles }),
   };
 }
 

@@ -4,6 +4,19 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`@dads-framework/testing` receipt v6 per-task slicing & `cache-diff`:** Receipt keys (`dads-testing-receipt-v6`) now slice `dads.testing.json` per task (ignoring `workspace.boundaries` and unrelated tasks/projects), scope `tsconfig.paths` to aliases referenced by the task's reachable module closure, and scope `package-lock.json` to transitively imported packages plus the global toolchain (failing closed to whole-file bytes whenever closure cannot be proven). Added `dad-test cache-diff --task <id> --base <sha> [--head <sha>]` (`cacheDiffTesting`) and `dad-test explain --explain-cache-key` backed by the same 11-component `ReceiptKeyBreakdown`.
+- **`@dads-framework/testing` per-file widening & per-file receipt caching:** `fileNarrowing` tasks now partition selected test files into `certainFiles` and `widenedFiles` so a bounded uncertainty widens only the test files that reach it, and `--cache` checks and persists passing receipts per test file (`fileCacheInputs`, `counts.cachedFiles`) so unchanged files hit cache while only changed files re-run.
+- **`@dads-framework/testing` nested workspaces & `workspace.boundaries` diff narrowing:** Subdirectory workspaces inside a Git repository now resolve Git diffs, hunk attribution, baseline file reads, and snapshot fingerprints relative to the workspace root (ignoring outside-root paths by default, configurable via `workspace.ignoreOutsideRoot`). Editing only `workspace.boundaries` in `dads.testing.json` now narrows to boundary-checking tasks instead of forcing `fullFallback`.
+- **`@dads-framework/testing` `"file:..."` dependency resolution & `doctor` warning:** Packages declared via `"file:..."` in `package.json` now resolve to real workspace graph edges (with lockfile relink seeding and symlink/gitignore fail-closed guards), and `dad-test doctor` proactively warns on unresolved imports in `vitest.config.*`.
+
+### Improved
+
+- **`@dads-framework/testing` widening attribution & dynamic-import precision:** Multi-hop module-private helpers and built-in pure expressions (`new Set`, `new Map`, `new RegExp`, `Object.freeze`, `Symbol`, pure literals/templates) now attribute cleanly without `unattributed-module-change`; strictly erased type-only hunks skip runtime `kind: "test"` tasks while still running `typecheck`/`lint`; and dynamic imports now extract named exports from assignment destructuring (`({ foo } = await import(...))`), direct member access (`(await import(...)).foo`), and non-escaping `const mod = await import(...)` namespace reads.
+
 ## [0.6.10] - 2026-12-18
 
 ### Fixed

@@ -1,5 +1,5 @@
 //! Reverse traversal: which modules a change reaches, and where the answer stops being provable.
-use super::compact::{CImport, DependencyGraph};
+use super::compact::{CChangeView, CImport, DependencyGraph};
 use super::queries::file_read_dir_prefixes;
 use super::reachability_walk::{
     SymbolWalk, ambiguous_import, enqueue_direct_exports, follow_reexport_all,
@@ -138,7 +138,14 @@ impl DependencyGraph {
                         walk.uncertainties.push(unattributed_change(p));
                     }
                 }
-                Some(c) if c.complete && (c.module_eval_changed || !c.exports.is_empty()) => {
+                // Complete evidence with no reached exports is a proof, not a gap: every hunk was
+                // attributed and nothing outside the module can observe it (`Reachability.lean`,
+                // `c.complete = true` seeds exactly `c.exports`). Only an unattributed type-level
+                // hunk still fails the non-runtime channel closed.
+                Some(c)
+                    if c.complete
+                        && (erase_type_only || !self.type_channel_is_unproven(&p, &c)) =>
+                {
                     walk.paths.insert(p.clone());
                     if c.module_eval_changed && walk.seen_module_eval.insert(p.clone()) {
                         walk.module_eval_queue.push_back(p.clone());
@@ -151,15 +158,6 @@ impl DependencyGraph {
                         enqueue_direct_exports(&mut walk, p, combined);
                     }
                 }
-                Some(c)
-                    if c.complete
-                        && c.exports.is_empty()
-                        && self
-                            .module_index(&p)
-                            .is_some_and(|module| !self.has_non_file_read_reverse(module)) =>
-                {
-                    walk.paths.insert(p);
-                }
                 None if self.module_index(&p).is_none() && matched_file_read_dir => {
                     walk.paths.insert(p);
                 }
@@ -170,6 +168,17 @@ impl DependencyGraph {
             }
         }
         walk
+    }
+
+    /// True when nothing proves which importers a type-level hunk reaches: the frontend named no
+    /// runtime export, no module-evaluation change, and no type-export attribution either.
+    fn type_channel_is_unproven(&self, path: &str, change: &CChangeView) -> bool {
+        change.type_exports.is_none()
+            && change.exports.is_empty()
+            && !change.module_eval_changed
+            && self
+                .module_index(path)
+                .is_some_and(|module| self.has_non_file_read_reverse(module))
     }
 
     fn follow_direct_file_reads(

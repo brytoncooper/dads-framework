@@ -60,6 +60,10 @@ pub(crate) struct WorkspaceSettings {
     pub(crate) boundaries: Option<WorkspaceBoundaries>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) enforce_declared_reads: bool,
+    /// Whether a workspace nested inside its Git repository ignores changes outside its own root.
+    /// `false` reports them, and each one selects the complete fallback.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub(crate) ignore_outside_root: bool,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, Clone)]

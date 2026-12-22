@@ -66,6 +66,28 @@ export type TestingTaskCacheInputs = {
   readonly projectRoots?: readonly string[];
   readonly impactPaths?: readonly string[];
   readonly extraFiles?: readonly string[];
+  /** What the proven module closure imports. Absent when no closure was proven. */
+  readonly moduleClosure?: TestingTaskModuleClosure;
+};
+
+/** Receipt inputs of each selected test file of a cacheable narrowed task on its own. */
+export type TestingTaskFileCacheInputs = {
+  /** Modules inside the task's project that only the test files loading them depend on. */
+  readonly separableModules?: readonly string[];
+  readonly files: readonly TestingFileCacheInputs[];
+};
+
+export type TestingFileCacheInputs = {
+  readonly file: string;
+  readonly cacheInputs: TestingTaskCacheInputs;
+  /** The `separableModules` this file loads or reads. */
+  readonly loadedModules?: readonly string[];
+};
+
+export type TestingTaskModuleClosure = {
+  readonly bareSpecifiers?: readonly string[];
+  readonly externalPackages?: readonly string[];
+  readonly dynamicImportModules?: readonly string[];
 };
 
 export type TestingTaskReadGuardAllowlist = {
@@ -89,8 +111,14 @@ export type TestingTaskDecision = {
   readonly reachedFiles?: readonly string[];
   /** Narrowed test files passed to the runner when `execution.fileNarrowing` applies. */
   readonly selectedFiles?: readonly string[];
+  /** The `selectedFiles` a proven change reaches and no uncertainty does. */
+  readonly certainFiles?: readonly string[];
+  /** The `selectedFiles` that own or import an uncertain module. */
+  readonly widenedFiles?: readonly string[];
   /** Planner-computed receipt cache input closure for runnable tasks. */
   readonly cacheInputs?: TestingTaskCacheInputs;
+  /** Receipt inputs per selected test file, for a cacheable narrowed task. */
+  readonly fileCacheInputs?: TestingTaskFileCacheInputs;
   /** Planner-computed workspace allowlist for guarded test tasks when read enforcement is active. */
   readonly readGuardAllowlist?: TestingTaskReadGuardAllowlist;
 };
@@ -191,6 +219,8 @@ export type TestingRunResult = {
     readonly blocked: number;
     readonly notApplicable: number;
     readonly cached?: number;
+    /** Selected test files of narrowed tasks whose own receipt stood in for running them. */
+    readonly cachedFiles?: number;
   };
   readonly exitCode: number;
 };

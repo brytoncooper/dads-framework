@@ -6,6 +6,92 @@ use crate::manifest::TestingManifest;
 use crate::scope::{deepest_project_for_path, path_matches_impact};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// The unified project dependencies together with the subset an import proves at runtime.
+pub(super) struct ProjectEdges<'a> {
+    pub(super) unified: &'a BTreeMap<&'a str, BTreeSet<&'a str>>,
+    imported: BTreeSet<(&'a str, &'a str)>,
+}
+
+impl<'a> ProjectEdges<'a> {
+    pub(super) fn new(
+        manifest: &'a TestingManifest,
+        nodes: &[ModuleNode],
+        unified: &'a BTreeMap<&'a str, BTreeSet<&'a str>>,
+    ) -> Self {
+        let owner_of = |path: &str| {
+            let is_ignored = manifest
+                .workspace
+                .ignore_paths
+                .iter()
+                .any(|pattern| path_matches_impact(path, pattern));
+            deepest_project_for_path(&manifest.projects, path)
+                .filter(|_| !is_ignored)
+                .map(|project| project.id.as_str())
+        };
+        let mut imported = BTreeSet::new();
+        for node in nodes {
+            let Some(importer) = owner_of(&node.path) else {
+                continue;
+            };
+            for import in &node.imports {
+                if import.type_only || import.kind == ImportKind::FileRead {
+                    continue;
+                }
+                if let Some(target) = import.resolved_path.as_deref().and_then(owner_of) {
+                    imported.insert((importer, target));
+                }
+            }
+        }
+        Self { unified, imported }
+    }
+
+    /// Whether some module of `importer` loads a module of `dependency` at runtime.
+    pub(super) fn is_imported(&self, importer: &str, dependency: &str) -> bool {
+        self.imported.contains(&(importer, dependency))
+    }
+
+    /// Whether a `fallbackDependencies` edge that no import backs lies between `project` and any of
+    /// `origins`. Such an edge says something travels that the module graph cannot follow.
+    pub(super) fn cross_declared_only_edge(
+        &self,
+        manifest: &TestingManifest,
+        project: &str,
+        origins: &BTreeSet<&str>,
+    ) -> bool {
+        let dependencies = self.dependencies_of(project);
+        let leads_to_origin = |id: &str| {
+            self.dependencies_of(id)
+                .iter()
+                .any(|reached| origins.contains(reached.as_str()))
+        };
+        manifest
+            .projects
+            .iter()
+            .filter(|candidate| dependencies.contains(&candidate.id))
+            .any(|candidate| {
+                candidate.fallback_dependencies.iter().any(|dependency| {
+                    *dependency != candidate.id
+                        && !self.is_imported(&candidate.id, dependency)
+                        && leads_to_origin(dependency)
+                })
+            })
+    }
+
+    /// `project` and everything it depends on, directly or not.
+    fn dependencies_of(&self, project: &str) -> BTreeSet<String> {
+        let mut found = BTreeSet::from([project.to_owned()]);
+        let mut pending = vec![project.to_owned()];
+        while let Some(id) = pending.pop() {
+            for dependency in self.unified.get(id.as_str()).into_iter().flatten() {
+                if found.insert((*dependency).to_owned()) {
+                    pending.push((*dependency).to_owned());
+                }
+            }
+        }
+        found
+    }
+}
+
 /// Computes `project_id -> direct dependency project_ids` as the union of:
 /// - Every declared `project.fallback_dependencies` edge, and
 /// - Every resolved cross-project import edge in `nodes` (`owner(module) -> owner(resolved_path)`

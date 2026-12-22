@@ -26,6 +26,12 @@ pub(super) struct PreparedTask {
     pub(super) selected_files: Vec<String>,
     pub(super) base_args_len: usize,
     pub(super) allowlist: Option<TaskReadGuardAllowlist>,
+    /// Receipt keys of the `selected_files` that can be recorded one by one.
+    pub(super) file_keys: BTreeMap<String, String>,
+    /// How many planned files receipts already took out of `selected_files`.
+    pub(super) cached_files: usize,
+    /// Whether the run reports each of `selected_files` as an outcome of its own.
+    pub(super) attributes_files: bool,
 }
 
 /// What the run knows so far, indexed the same way `prepared` is: a task's result, its status,
@@ -49,6 +55,7 @@ impl RunProgress {
             blocked: 0,
             not_applicable: 0,
             cached: 0,
+            cached_files: 0,
         };
         for (index, decision) in plan.tasks.iter().enumerate() {
             if decision.decision != "run" {

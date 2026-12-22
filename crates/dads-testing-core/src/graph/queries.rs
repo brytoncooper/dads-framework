@@ -40,12 +40,30 @@ impl DependencyGraph {
     /// Returns every workspace module path that statically imports or requires any external npm
     /// package whose normalized package name appears in `packages`.
     pub fn modules_importing_external_packages(&self, packages: &BTreeSet<String>) -> Vec<String> {
+        self.modules_importing_packages(packages, false)
+    }
+
+    /// Like `modules_importing_external_packages`, but includes imports that resolved to a
+    /// workspace module, as imports of a linked package do. Repointing the link changes what they
+    /// load even though the files on both ends are untouched.
+    pub(crate) fn modules_importing_linked_packages(
+        &self,
+        packages: &BTreeSet<String>,
+    ) -> Vec<String> {
+        self.modules_importing_packages(packages, true)
+    }
+
+    fn modules_importing_packages(
+        &self,
+        packages: &BTreeSet<String>,
+        include_resolved: bool,
+    ) -> Vec<String> {
         if packages.is_empty() {
             return Vec::new();
         }
         let mut matched = BTreeSet::new();
         for import in &self.imports {
-            if import.target.is_some() {
+            if import.target.is_some() && !include_resolved {
                 continue;
             }
             let Some(specifier) = self.str(import.specifier) else {

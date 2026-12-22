@@ -24,6 +24,7 @@ static REPORT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub(super) struct VitestBatchMember {
     pub(super) index: usize,
     pub(super) id: String,
+    pub(super) receipt_key: Option<String>,
     pub(super) selected_files: Vec<String>,
 }
 
@@ -269,6 +270,8 @@ fn attribute_member(
             "Vitest batch did not report execution for: {}",
             missing_files.join(", ")
         ))
+    } else if batch_clean {
+        Some("Vitest exited cleanly without reporting every test file as passed.".to_owned())
     } else {
         None
     };

@@ -1,31 +1,29 @@
 //! Crash-safe content-hashed task receipt store persisted under Git metadata.
 //!
 //! Implements the exact invalidation rules verified in `specs/dad-test/snapshot_store.qnt`:
-//! - Keys hash receipt version, task id, project id, exact command/args/cwd/shell, selected files,
-//!   manifest contents, workspace policy files, declared `impact_paths`, `extra_files`, and every
-//!   regular file inside the planner-computed project roots and matched impact paths.
+//! - Keys hash the named components of a `ReceiptKeyBreakdown`: receipt version, task id, project
+//!   id, exact command/args/cwd/shell, selected files, the task's manifest slice, the tsconfig
+//!   options and lockfile packages its module closure can reach, workspace policy files, declared
+//!   `impact_paths`, `extra_files`, and every regular file inside the planner-computed project
+//!   roots and matched impact paths.
 //! - Any symlink inside an input tree, unreadable file, or corrupt receipt fails closed (cache
 //!   miss / no caching).
 //! - Only passing executions (`exit_code == 0`) are persisted, via atomic temp-file + rename.
 
 use crate::cache_dir::write_file_atomically;
 use crate::git_state::git_dir;
-use crate::receipt_cache::{FileDigestEntry, RunMemoCache};
-use crate::receipt_inputs::collect_receipt_input_files;
+use crate::receipt_breakdown::build_breakdown;
+use crate::receipt_cache::RunMemoCache;
+use crate::receipt_digest::receipt_key;
 use crate::remote_receipts::RemoteReceiptClient;
 use dads_testing_core::{
-    ManifestIdentity, TaskOutput, TaskReceiptEntry, TaskReceiptRequest, TaskReceiptStore,
+    ExplainedReceiptKey, TaskOutput, TaskReceiptEntry, TaskReceiptRequest, TaskReceiptStore,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
 
 const RECEIPT_SCHEMA_VERSION: u32 = 1;
-const RECEIPT_KEY_DOMAIN: &[u8] = b"dads-testing-receipt-v5\0";
-const AMBIENT_RUNTIME_ENV_KEYS: &[&str] = &["TZ", "NODE_ENV", "NODE_OPTIONS", "LC_ALL", "LANG"];
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,69 +123,15 @@ impl TaskReceiptStore for FileReceiptStore {
     }
 
     fn compute_key(&self, request: &TaskReceiptRequest<'_>) -> Option<String> {
-        let mut hasher = Sha256::new();
-        hasher.update(RECEIPT_KEY_DOMAIN);
-        hash_field(&mut hasher, "runtime", runtime_fingerprint().as_bytes());
-        hash_field(&mut hasher, "task", request.task_id.as_bytes());
-        hash_field(&mut hasher, "project", request.project.as_bytes());
-        hash_field(&mut hasher, "executable", request.executable.as_bytes());
-        for arg in request.args {
-            hash_field(&mut hasher, "arg", arg.as_bytes());
-        }
-        hash_field(
-            &mut hasher,
-            "cwd",
-            request.cwd.unwrap_or_default().as_bytes(),
-        );
-        hash_field(
-            &mut hasher,
-            "shell",
-            if request.shell { b"1" } else { b"0" },
-        );
-        for (env_key, env_value) in request.env {
-            hash_field(&mut hasher, "env_key", env_key.as_bytes());
-            hash_field(&mut hasher, "env_val", env_value.as_bytes());
-        }
-        for key in AMBIENT_RUNTIME_ENV_KEYS {
-            if !request.env.contains_key(*key) {
-                hash_field(&mut hasher, "ambient_env_key", key.as_bytes());
-                let val = std::env::var(key).ok();
-                hash_field(
-                    &mut hasher,
-                    "ambient_env_val",
-                    val.as_deref().unwrap_or("").as_bytes(),
-                );
-            }
-        }
-        for file in request.selected_files {
-            hash_field(&mut hasher, "selected", file.as_bytes());
-        }
-        for impact_path in request.impact_paths {
-            hash_field(&mut hasher, "impact_path", impact_path.as_bytes());
-        }
-        match request.manifest {
-            ManifestIdentity::File(path) => {
-                let manifest_bytes = self.memo.manifest_bytes(path)?;
-                hash_field(&mut hasher, "manifest", &manifest_bytes);
-            }
-            ManifestIdentity::Inline(bytes) => hash_field(&mut hasher, "manifest", bytes),
-        }
+        build_breakdown(request, &self.memo).map(|breakdown| receipt_key(&breakdown))
+    }
 
-        let collected = collect_receipt_input_files(request, &self.memo)?;
-        for missing in collected.missing_extra_files {
-            hash_field(&mut hasher, "extra_missing", missing.as_bytes());
-        }
-        for rel_path in collected.files {
-            let full = request.workspace_root.join(&rel_path);
-            let FileDigestEntry::Regular(digest, executable) = self.memo.file_entry(&full) else {
-                return None;
-            };
-            hash_field(&mut hasher, "file", rel_path.as_bytes());
-            hash_field(&mut hasher, "sha256", &digest);
-            hash_field(&mut hasher, "exec", if executable { b"1" } else { b"0" });
-        }
-
-        Some(hex_digest(hasher.finalize()))
+    fn explain_key(&self, request: &TaskReceiptRequest<'_>) -> Option<ExplainedReceiptKey> {
+        let breakdown = build_breakdown(request, &self.memo)?;
+        Some(ExplainedReceiptKey {
+            key: receipt_key(&breakdown),
+            breakdown,
+        })
     }
 
     fn lookup(&self, key: &str) -> Option<TaskReceiptEntry> {
@@ -237,43 +181,4 @@ fn parse_verified_receipt(raw: &[u8], expected_key: &str) -> Option<TaskReceiptE
         stdout: stored.stdout,
         stderr: stored.stderr,
     })
-}
-
-fn runtime_fingerprint() -> String {
-    if let Ok(explicit) = std::env::var("DADS_TESTING_RUNTIME_FINGERPRINT")
-        && !explicit.trim().is_empty()
-    {
-        return explicit;
-    }
-    static DETECTED: OnceLock<String> = OnceLock::new();
-    DETECTED
-        .get_or_init(|| {
-            let node = Command::new("node")
-                .arg("--version")
-                .output()
-                .ok()
-                .filter(|out| out.status.success())
-                .and_then(|out| String::from_utf8(out.stdout).ok())
-                .map(|v| v.trim().to_owned())
-                .unwrap_or_default();
-            format!("{}-{}-{node}", std::env::consts::OS, std::env::consts::ARCH)
-        })
-        .clone()
-}
-
-fn hash_field(hasher: &mut Sha256, tag: &str, bytes: &[u8]) {
-    hasher.update(tag.as_bytes());
-    hasher.update([0]);
-    hasher.update((bytes.len() as u64).to_le_bytes());
-    hasher.update(bytes);
-    hasher.update([0]);
-}
-
-fn hex_digest(digest: impl AsRef<[u8]>) -> String {
-    let mut out = String::with_capacity(digest.as_ref().len() * 2);
-    for byte in digest.as_ref() {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{byte:02x}");
-    }
-    out
 }

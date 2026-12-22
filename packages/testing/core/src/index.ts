@@ -1,13 +1,23 @@
 export {
+  cacheDiffTesting,
   checkTestingBoundaries,
   diagnoseTesting,
   doctorTesting,
   expandTestingManifest,
   hotspotsTesting,
   planTesting,
+  planTestingWithCacheKeys,
   runTesting,
   type TestingBoundariesResult,
   type TestingBoundaryViolation,
+  type TestingCacheDiffComponent,
+  type TestingCacheDiffEntry,
+  type TestingCacheDiffRequest,
+  type TestingCacheDiffResult,
+  type TestingCacheDiffSide,
+  type TestingCacheKeyBreakdown,
+  type TestingCacheKeyComponent,
+  type TestingCacheKeyEntry,
   type TestingCheckBoundariesRequest,
   type TestingCouplingHotspot,
   type TestingDiagnoseRemediation,
@@ -16,6 +26,7 @@ export {
   type TestingDiagnoseSummary,
   type TestingExpandManifestRequest,
   type TestingFallbackTrap,
+  type TestingFileCacheInputs,
   type TestingHotspotFile,
   type TestingHotspotProject,
   type TestingHotspotsRequest,
@@ -28,8 +39,11 @@ export {
   type TestingRemediationSafety,
   type TestingRunResult,
   type TestingTaskCacheInputs,
+  type TestingTaskCacheKey,
   type TestingTaskCause,
   type TestingTaskDecision,
+  type TestingTaskFileCacheInputs,
+  type TestingTaskModuleClosure,
   type TestingTaskOutput,
   type TestingTaskRunResult,
   type TestingTaskShard,
@@ -37,6 +51,7 @@ export {
   type TestingWideningCulprit,
 } from "./testing-api.js";
 export { renderAuditResult, type TestingAuditResult, type TestingAuditTaskFinding } from "./commands/audit.js";
+export { renderCacheDiff } from "./commands/cache-diff.js";
 export { renderBoundariesResult } from "./commands/check-boundaries.js";
 export { renderDiagnosis } from "./commands/diagnose.js";
 export { renderDoctorResult } from "./commands/doctor.js";

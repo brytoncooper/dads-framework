@@ -66,6 +66,7 @@ pub(crate) fn asset_changed_evidence(
         workspace_root,
         &[
             "diff",
+            "--relative",
             "--name-only",
             "--no-renames",
             "-z",

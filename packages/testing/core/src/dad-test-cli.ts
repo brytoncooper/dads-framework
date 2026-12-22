@@ -1,6 +1,7 @@
 import { parseCommandOptions } from "./cli-arguments.js";
 import type { OptionSpecification, ParsedArguments } from "./cli-arguments.js";
 import { auditCommand } from "./commands/audit.js";
+import { cacheDiffCommand } from "./commands/cache-diff.js";
 import { checkBoundariesCommand } from "./commands/check-boundaries.js";
 import { diagnoseCommand } from "./commands/diagnose.js";
 import { doctorCommand } from "./commands/doctor.js";
@@ -32,7 +33,7 @@ export type DadTestCommand = {
 
 const usage =
   [
-    "Usage: dad-test <plan|run|audit|explain|diagnose|doctor|hotspots|init|expand|check-boundaries> [options] [--json]",
+    "Usage: dad-test <plan|run|audit|explain|diagnose|doctor|hotspots|init|expand|check-boundaries|cache-diff> [options] [--json]",
     "",
     "Start here:",
     "  dad-test explain --why <task>   Why a task ran or was skipped, with path:line:col evidence",
@@ -43,13 +44,14 @@ const usage =
     "  plan              Compute affected tasks without running them (--base, --head, --all, --only, --task, --kind, --target, --project, --exclude, --shard, --weights, --enforce-declared-reads, --no-enforce-declared-reads, --manifest)",
     "  run               Execute affected tasks (--base, --head, --all, --only, --task, --kind, --target, --project, --exclude, --shard, --weights, --plan-file, --jobs, --cache, --cache-dir, --remote-cache, --enforce-declared-reads, --no-enforce-declared-reads, --verify-shadow, --fail-on-shadow-escape, --stream, --report)",
     "  audit             Trace runtime workspace file reads per task and optionally patch dads.testing.json (--fix, --dry-run, --no-per-file, --project, --task, --jobs, --manifest)",
-    "  explain           Show why each task ran or was skipped with located evidence (--base, --head, --all, --only, --task, --why)",
+    "  explain           Show why each task ran or was skipped with located evidence (--base, --head, --all, --only, --task, --why, --explain-cache-key)",
     "  diagnose          Coupling & precision X-ray with widening culprits and fixes (--fix, --dry-run)",
     "  doctor            Verify Vitest tier parity, runner ↔ narrowing alignment, test ownership, and zero workspace uncertainties (--max-workspace-uncertainties, --manifest)",
     "  hotspots          Rank highest-blast-radius files, barrel re-export hubs, and projects (--limit, --min-projects, --barrels-only, --manifest)",
     "  init              Generate dads.testing.json for npm/pnpm/yarn or Nx workspaces (--discover, --manifest, --force)",
     "  expand            Expand declarative workspace.discover into the canonical manifest IR (--manifest, --out)",
     "  check-boundaries  Enforce module boundary constraints natively using the Oxc workspace graph (--base, --head, --config, --manifest)",
+    "  cache-diff        Name exactly what changed one task's receipt key between two commits, or a commit and the working tree (--task, --base, --head, --manifest)",
     "",
     "Options:",
     "  --json    Emit versioned machine-readable JSON output",
@@ -69,6 +71,7 @@ const commands = new Map<string, DadTestCommand>([
   ["init", initCommand],
   ["expand", expandCommand],
   ["check-boundaries", checkBoundariesCommand],
+  ["cache-diff", cacheDiffCommand],
 ]);
 
 /**
@@ -103,7 +106,7 @@ export async function runDadTestCli(argumentsAfterExecutable: readonly string[],
     const command = operation === undefined ? undefined : commands.get(operation);
     if (command === undefined) {
       throw new Error(
-        "Expected operation plan, run, audit, explain, diagnose, doctor, hotspots, init, expand, or check-boundaries.",
+        "Expected operation plan, run, audit, explain, diagnose, doctor, hotspots, init, expand, check-boundaries, or cache-diff.",
       );
     }
     const parsed = parseCommandOptions(argumentsAfterExecutable.slice(1), command.options);

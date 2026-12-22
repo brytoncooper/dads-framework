@@ -12,10 +12,10 @@ use crate::facts::{
 use crate::file_discovery::WorkspaceFileIndex;
 use crate::fs_reads::collect_fs_read_imports;
 use crate::import_declarations::{
-    ImportFactContext, ImportFactInput, dynamic_import_requested_symbols, import_fact,
-    requested_binding_facts,
+    ImportFactContext, ImportFactInput, import_fact, requested_binding_facts,
 };
 use crate::intra_file_deps::attach_intra_file_export_deps;
+use crate::namespace_reads::dynamic_import_requested_symbols;
 use crate::spans::{copied_span, line_and_column, static_string_at_span};
 use crate::workspace::uncertainty;
 use oxc_allocator::Allocator;

@@ -9,6 +9,7 @@ import {
 import {
   readArray,
   readEnumeration,
+  readOptionalBoolean,
   readOptionalStringArray,
   readRecord,
   readString,
@@ -63,6 +64,8 @@ export type TestingManifest = {
     readonly dynamicImportScopes?: Readonly<Record<string, readonly string[]>>;
     readonly boundaries?: TestingManifestWorkspaceBoundaries;
     readonly enforceDeclaredReads?: boolean;
+    /** Defaults to `true`; `false` makes a change outside a nested workspace select the complete fallback. */
+    readonly ignoreOutsideRoot?: boolean;
   };
   readonly projects: readonly TestingManifestProject[];
   readonly tasks: readonly TestingManifestTask[];
@@ -228,6 +231,7 @@ function serializeWorkspace(workspace: TestingManifest["workspace"]): Readonly<R
       : { dynamicImportScopes: serializeDynamicImportScopes(scopes) }),
     ...(workspace.boundaries === undefined ? {} : { boundaries: serializeWorkspaceBoundaries(workspace.boundaries) }),
     ...(workspace.enforceDeclaredReads === true ? { enforceDeclaredReads: true } : {}),
+    ...(workspace.ignoreOutsideRoot === false ? { ignoreOutsideRoot: false } : {}),
   };
 }
 
@@ -245,6 +249,7 @@ function readWorkspace(value: unknown, subject: string): TestingManifest["worksp
       "dynamicImportScopes",
       "boundaries",
       "enforceDeclaredReads",
+      "ignoreOutsideRoot",
     ],
     "workspace",
     subject,
@@ -254,11 +259,12 @@ function readWorkspace(value: unknown, subject: string): TestingManifest["worksp
   const root = workspace["root"];
   const sql = workspace["sql"];
   const boundaries = workspace["boundaries"];
-  const enforceDeclaredReads = readOptionalWorkspaceBoolean(
+  const enforceDeclaredReads = readOptionalBoolean(
     workspace["enforceDeclaredReads"],
     "workspace.enforceDeclaredReads",
     subject,
   );
+  const ignoreOutsideRoot = readOptionalBoolean(workspace["ignoreOutsideRoot"], "workspace.ignoreOutsideRoot", subject);
   const rawScopes = workspace["dynamicImportScopes"];
   const dynamicImportScopes =
     rawScopes === undefined ? undefined : readDynamicImportScopes(rawScopes, "workspace.dynamicImportScopes", subject);
@@ -276,13 +282,8 @@ function readWorkspace(value: unknown, subject: string): TestingManifest["worksp
       ? {}
       : { boundaries: readWorkspaceBoundaries(boundaries, "workspace.boundaries", subject) }),
     ...(enforceDeclaredReads === undefined ? {} : { enforceDeclaredReads }),
+    ...(ignoreOutsideRoot === undefined ? {} : { ignoreOutsideRoot }),
   };
-}
-
-function readOptionalWorkspaceBoolean(value: unknown, where: string, subject: string): boolean | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "boolean") throw new Error(`${subject}: ${where} must be a boolean`);
-  return value;
 }
 
 function readWorkspaceStringLists(

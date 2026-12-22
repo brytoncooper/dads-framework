@@ -28,6 +28,7 @@ pub(super) fn collect_graph_changed_paths(
         .filter(|path| !is_declared_non_code(path, &manifest.workspace.non_code_suffixes))
         .filter(|path| !evidence.lockfile_handled_paths.contains(*path))
         .filter(|path| !evidence.tsconfig_handled_paths.contains(*path))
+        .filter(|path| !evidence.boundaries.handles(path))
         .filter(|path| {
             !evidence.sql_handled_paths.contains(*path)
                 || graph.is_some_and(|g| g.contains_path(path))
@@ -38,6 +39,7 @@ pub(super) fn collect_graph_changed_paths(
         .lockfile_seeded_modules
         .iter()
         .chain(&evidence.tsconfig_seeded_modules)
+        .chain(&evidence.boundaries.seeded_modules)
     {
         if !changed_paths.contains(seeded) {
             changed_paths.push(seeded.clone());

@@ -88,7 +88,10 @@ pub(super) fn synthetic_run_decision(
         causes: Vec::new(),
         reached_files: selected_files.clone(),
         selected_files,
+        certain_files: Vec::new(),
+        widened_files: Vec::new(),
         cache_inputs: None,
+        file_cache_inputs: None,
         read_guard_allowlist: Some(allowlist),
     }
 }
@@ -182,7 +185,7 @@ fn is_ignored_segment(rel: &str) -> bool {
     })
 }
 
-pub(super) fn workspace_candidate_files(workspace_root: &Path) -> BTreeSet<String> {
+pub(crate) fn workspace_candidate_files(workspace_root: &Path) -> BTreeSet<String> {
     let mut files = BTreeSet::new();
     if let Ok(output) = Command::new("git")
         .args(["ls-files", "-z"])

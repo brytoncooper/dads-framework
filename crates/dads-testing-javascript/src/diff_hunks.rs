@@ -97,6 +97,51 @@ pub(crate) fn changed_content_byte_ranges(
     ))
 }
 
+/// Where one side of a hunk changed, kept even when that side lost or gained no bytes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ChangedSpot {
+    Bytes(ByteRange),
+    /// A point inside a changed line. It belongs to anything that starts, ends, or continues here.
+    WithinLine(usize),
+    /// A point between two unchanged lines. It belongs only to something spanning both.
+    BetweenLines(usize),
+}
+
+impl ChangedSpot {
+    pub(crate) fn touches(self, start: usize, end: usize) -> bool {
+        match self {
+            Self::Bytes(range) => start < range.end && range.start < end,
+            Self::WithinLine(offset) => start <= offset && offset <= end,
+            Self::BetweenLines(offset) => start < offset && offset < end,
+        }
+    }
+}
+
+/// Places both sides of a hunk. `changed_content_byte_ranges` reports `0..0` for a side with no
+/// lines, so that side is located from the line its neighbours surround instead.
+pub(crate) fn changed_spots(
+    hunk: ChangedHunk,
+    (old, new): (ByteRange, ByteRange),
+    old_source: &str,
+    new_source: &str,
+) -> (ChangedSpot, ChangedSpot) {
+    let spot = |lines: LineRange, bytes: ByteRange, source: &str| {
+        if !bytes.is_empty() {
+            ChangedSpot::Bytes(bytes)
+        } else if lines.count > 0 {
+            ChangedSpot::WithinLine(bytes.start)
+        } else {
+            ChangedSpot::BetweenLines(
+                byte_offset_for_line(source, lines.start.saturating_add(1)).unwrap_or(source.len()),
+            )
+        }
+    };
+    (
+        spot(hunk.old, old, old_source),
+        spot(hunk.new, new, new_source),
+    )
+}
+
 fn byte_range_for_lines(source: &str, range: LineRange) -> Option<ByteRange> {
     if range.count == 0 {
         return Some(ByteRange { start: 0, end: 0 });

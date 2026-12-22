@@ -193,12 +193,19 @@ diffs the npm lockfile packages map, closes changed packages upward through
 lockfile dependency edges, fails closed on parse errors, non-dependency
 manifest edits, or global toolchain packages (`typescript`, `vitest`, `eslint`,
 `@types/*`, etc.), and seeds only workspace modules that import an impacted
-package. Similarly, when a `tsconfig*.json` file changes against `--base` and
-only `compilerOptions.paths` changed (parsing JSONC comments and trailing
-commas), `dad-test` lifts whole-workspace widening for that file and seeds only
-modules whose imports match an added, modified, or removed alias (plus their
-reverse-reachable dependents), failing closed on parse errors, missing base
-files, catch-all `*` edits, or any change outside `compilerOptions.paths`.
+package. Similarly, when a `tsconfig*.json` file changes against `--base` and only `compilerOptions.paths` changed (parsing JSONC
+comments and trailing commas), `dad-test` lifts whole-workspace widening for that
+file and seeds only modules whose imports match an added, modified, or removed
+alias (plus their reverse-reachable dependents), failing closed on parse errors,
+missing base files, catch-all `*` edits, or any change outside
+`compilerOptions.paths`. When only `workspace.boundaries` changes in
+`dads.testing.json`, `dad-test` avoids full-workspace fallback and selects only
+boundary-checking tasks (and tasks that explicitly read or declare the manifest).
+Inside a nested Git subdirectory workspace (such as `v2/`), Git paths are
+resolved relative to the workspace root and paths outside the root are ignored
+by default (set `workspace.ignoreOutsideRoot: false` to widen on them instead).
+Workspace dependencies installed via `"file:..."` in `package.json` resolve as
+real graph edges rather than triggering `unresolved-import-after-delete`.
 
 `dad-test run` selects the same way and then executes the selected tasks as a
 dependency-aware DAG, four workers at a time by default; `--jobs` sets a
@@ -213,11 +220,17 @@ flat weights are relative shard weights, never durations. Passing `--stream` (en
 streams live `START` / `CACHED` / `PASS` / `FAIL` lines plus failing output to
 `stderr` and prints a concise summary instead of a raw JSON dump) streams live
 task progress to `stderr` while keeping `stdout` clean for the JSON envelope. By default every selected task executes
-fresh. Passing `--cache` opts into content-hashed passing receipts persisted
-under Git metadata (memoized per run and computed in parallel across workers;
-invalidated by any source, policy-file, manifest, command, `execution.env`,
-runtime fingerprint, or selected-file change; failing runs never write
-receipts); `--no-cache` forces fresh execution. Passing `--cache-dir <path>`
+fresh. Passing `--cache` opts into content-hashed passing receipts (`dads-testing-receipt-v6`)
+persisted under Git metadata (memoized per run and computed in parallel across
+workers). Each task's key slices the manifest to that task's own declaration and
+relevant workspace settings (ignoring `workspace.boundaries` for non-boundary
+tasks), scopes `tsconfig.paths` to aliases referenced by its module closure, and
+scopes `package-lock.json` to its transitive imported packages plus the global
+toolchain, falling back fail-closed to whole-file bytes whenever closure cannot
+be proven. For `fileNarrowing` tasks, passing receipts are also checked and
+recorded per test file so unchanged files hit cache while only changed files
+re-run (`counts.cachedFiles`); failing runs and runs with undeclared reads never
+write receipts. `--no-cache` forces fresh execution. Passing `--cache-dir <path>`
 (or setting `DAD_TEST_CACHE_DIR`, with `--cache-dir` taking precedence over
 `DAD_TEST_CACHE_DIR` and supporting `~` expansion plus relative or absolute
 paths) redirects the local disk receipt store to a shared directory so multiple
@@ -263,7 +276,8 @@ or `dadsVitestTier()` defines a `test:integration` or `test:e2e` target,
 `vitest-files` batch `vitest.config.*`, (3) every test file inside a
 test-owning project is claimed by at least one test task, (4) no two narrowed
 test tasks in the same project overlap on the same file, and (5) whole-workspace
-graph uncertainties do not exceed the configured threshold. It exits `0` when
+graph uncertainties do not exceed the configured threshold, and warns without
+failing about any unresolved import in a `vitest.config.*` file. It exits `0` when
 clean and `1` otherwise with actionable fix lines.
 
 `dad-test expand` expands a declarative `workspace.discover` manifest into its
@@ -285,7 +299,9 @@ violations (`file`, `line`, `column`, `sourceProject`, `targetProject`,
 `dad-test explain` prints the same selection in readable lines, taking
 `--manifest`, `--base`, `--head`, `--all`, `--only`, `--task`, `--why <taskId>`
 (plans the real Git diff without forcing `--task` and prints a focused 3-line
-causal chain plus a one-line fix for `<taskId>`), and `--json`:
+causal chain plus a one-line fix for `<taskId>`), `--explain-cache-key` (prints
+each task's 11-component `ReceiptKeyBreakdown` alongside its plan decision), and
+`--json`:
 
 ```
 explain: N of M tasks selected, K skipped, W widened detail=engine|derived
@@ -309,6 +325,14 @@ info <code> <message>
 every cause came from the plan the native engine returned; `detail=derived`
 means that engine predates structured causes, so `explain` reconstructs what
 each reason code implies from the plan and the manifest instead.
+
+`dad-test cache-diff` compares a task's content-addressed receipt key breakdown
+between `--base <sha>` and `--head <sha>` (or the working tree when `--head` is
+omitted), taking `--task <taskId>`, `--manifest`, and `--json`. It evaluates
+commits in throwaway checkouts that never touch your working tree, index, or
+refs, and prints the exact component(s) and entries that changed (`manifestSlice`,
+`tsconfigOptions`, `tsconfigPaths`, `lockfilePackages`, `sourceFiles`,
+`impactFiles`, `extraFiles`, `selectedFiles`, `taskCommand`, `env`, `runtime`).
 
 `dad-test diagnose` inspects the workspace's dependency graph and manifest
 without requiring a Git diff, taking `--manifest`, `--fix` (applies safe
@@ -453,7 +477,9 @@ and `allowedExternalImports`; `allow`; `allowCircularSelfDependency`;
 `dad-test check-boundaries` enforcement mirroring `@dads-framework/testing-eslint`,
 and `workspace.enforceDeclaredReads` (`boolean`, default `false`) to enable
 runtime workspace file-read enforcement by default (overridable per invocation
-with `--no-enforce-declared-reads`).
+with `--no-enforce-declared-reads`), and `workspace.ignoreOutsideRoot`
+(`boolean`, default `true` inside nested Git workspaces) to control whether
+changes outside a nested workspace root are ignored or trigger fallback.
 Projects may also carry optional `tags` alongside `project.json` metadata.
 
 Optional `fileNarrowing`, `workspace.dynamicImportScopes`, and `workspace.sql` /
@@ -553,10 +579,12 @@ an array of `{ from, to }` foreign-key pairs):
 
 The plan JSON carries `scope`, `tasks`, and `issues`. A task has `id`,
 `decision`, `reason`, `confidence`, and `widened`, plus an optional `project`
-that owns it, optional `reachedFiles` and `selectedFiles` lists for narrowed
-test selection, optional `cacheInputs` (`cacheable`, `projectRoots`,
-`impactPaths`, `extraFiles`) carrying the planner's receipt input closure for
-`run` and `--plan-file`, optional `readGuardAllowlist` (`allowedProjectRoots`,
+that owns it, optional `reachedFiles`, `selectedFiles`, `certainFiles`, and `widenedFiles`
+lists for narrowed test selection (allowing per-file widening so an uncertainty
+in one domain widens only the test files that reach it), optional `cacheInputs`
+(`cacheable`, `projectRoots`, `impactPaths`, `extraFiles`, `moduleClosure`) and
+`fileCacheInputs` (per-file cache input closures for `fileNarrowing` tasks)
+carrying the planner's receipt input closures for `run` and `--plan-file`, optional `readGuardAllowlist` (`allowedProjectRoots`,
 `allowedImpactPaths`, `allowedExtraFiles`, `allowedAncestorDirs`) carrying the
 planner's workspace read-guard allowlist for runnable guarded test tasks when
 read enforcement is active so `--plan-file` runs without re-parsing the
@@ -596,9 +624,9 @@ constructs, the manifest's checksum, and the validation method: `native` when
 a binary was available, otherwise `structural`, or `none`.
 
 The package also exposes `planTesting(request)`, `runTesting(request)`,
-`diagnoseTesting(request)`, `doctorTesting(request)`, `expandTestingManifest(request)`,
-`nativePackageNameForPlatform()`, `resolveNativeTestingBinary()`, and the
-`defaultTestingManifestFileName` constant (`dads.testing.json`). Each
+`cacheDiffTesting(request)`, `diagnoseTesting(request)`, `doctorTesting(request)`,
+`expandTestingManifest(request)`, `nativePackageNameForPlatform()`,
+`resolveNativeTestingBinary()`, and the `defaultTestingManifestFileName` constant (`dads.testing.json`). Each
 operation makes one JSON request to the native `dad-test` process and accepts
 either `manifestPath` (an on-disk manifest) or an inline `manifest` object
 (used by zero-config CLI mode so nothing is written to disk; combining both is

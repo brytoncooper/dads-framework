@@ -3,12 +3,11 @@
 
 use crate::facts::{JsImportFact, JsImportKind, JsSpan, JsUncertainty};
 use crate::file_discovery::WorkspaceFileIndex;
+use crate::namespace_reads::tracked_namespace_members;
 use crate::specifier_resolution::{ResolveContext, ResolvedSpecifier, resolve_static_specifier};
-use oxc_ast::AstKind;
-use oxc_ast::ast::{BindingPattern, Expression};
 use oxc_resolver::Resolver;
 use oxc_semantic::Semantic;
-use oxc_span::{GetSpan, Span};
+use oxc_span::Span;
 use oxc_syntax::module_record::{
     ExportExportName, ExportImportName, ImportImportName, ModuleRecord,
 };
@@ -205,92 +204,6 @@ fn collect_import_entry_bindings(
                 }
             }
         }
-    }
-}
-
-/// If every runtime reference to `import * as ns` is a direct static property read (`ns.foo`),
-/// returns the exact set of accessed member names so the import stays symbol-precise. Any escape
-/// (passing `ns` as a value, spreading `{ ...ns }`, computed index `ns[k]`, or zero references)
-/// returns `None` to keep the conservative namespace uncertainty.
-fn tracked_namespace_members(
-    semantic: &Semantic<'_>,
-    local_name: &str,
-    binding_span: Span,
-) -> Option<BTreeSet<String>> {
-    let scoping = semantic.scoping();
-    let symbol_id = scoping.symbol_ids().find(|symbol_id| {
-        scoping.symbol_name(*symbol_id) == local_name
-            && scoping.symbol_span(*symbol_id) == binding_span
-    })?;
-    let nodes = semantic.nodes();
-    let mut members = BTreeSet::new();
-    let mut saw_reference = false;
-    for reference in scoping.get_resolved_references(symbol_id) {
-        if !reference.is_read() || reference.is_write() {
-            return None;
-        }
-        saw_reference = true;
-        let ref_node_id = reference.node_id();
-        let ref_span = nodes.get_node(ref_node_id).span();
-        let parent = nodes.parent_node(ref_node_id);
-        match parent.kind() {
-            AstKind::StaticMemberExpression(member) if matches!(&member.object, Expression::Identifier(ident) if ident.span == ref_span) =>
-            {
-                members.insert(member.property.name.to_string());
-            }
-            _ => return None,
-        }
-    }
-    saw_reference.then_some(members)
-}
-
-/// If a static-specifier `await import("./mod")` is immediately destructured into explicit static
-/// properties (`const { foo, bar: baz } = await import("./mod")`) with no rest element, or bound to
-/// a local identifier whose every read is a static member access (`mod.foo`), returns those exact
-/// requested export names. Bare side-effect imports, rest spreads, computed keys, and escaped
-/// bindings return an empty set so the planner widens conservatively.
-pub(crate) fn dynamic_import_requested_symbols(
-    semantic: &Semantic<'_>,
-    module_request_span: Span,
-) -> BTreeSet<String> {
-    let nodes = semantic.nodes();
-    let Some(import_node) = nodes.iter().find(|node| {
-        matches!(
-            node.kind(),
-            AstKind::ImportExpression(expr) if expr.source.span() == module_request_span
-        )
-    }) else {
-        return BTreeSet::new();
-    };
-    let await_node = nodes.parent_node(import_node.id());
-    if !matches!(await_node.kind(), AstKind::AwaitExpression(_)) {
-        return BTreeSet::new();
-    }
-    let declarator_node = nodes.parent_node(await_node.id());
-    let AstKind::VariableDeclarator(declarator) = declarator_node.kind() else {
-        return BTreeSet::new();
-    };
-    match &declarator.id {
-        BindingPattern::ObjectPattern(pattern) => {
-            if pattern.rest.is_some() || pattern.properties.is_empty() {
-                return BTreeSet::new();
-            }
-            let mut symbols = BTreeSet::new();
-            for prop in &pattern.properties {
-                if prop.computed {
-                    return BTreeSet::new();
-                }
-                let Some(name) = prop.key.static_name() else {
-                    return BTreeSet::new();
-                };
-                symbols.insert(name.into_owned());
-            }
-            symbols
-        }
-        BindingPattern::BindingIdentifier(ident) => {
-            tracked_namespace_members(semantic, ident.name.as_str(), ident.span).unwrap_or_default()
-        }
-        _ => BTreeSet::new(),
     }
 }
 

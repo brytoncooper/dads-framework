@@ -18,14 +18,20 @@ use crate::snapshot::{
 };
 
 mod cache_dir;
+mod commit_snapshot;
 #[cfg(test)]
 mod deleted_path_tests;
 mod git_state;
 mod issues;
 mod persist;
+mod receipt_breakdown;
 mod receipt_cache;
+mod receipt_digest;
+mod receipt_exclusions;
 mod receipt_inputs;
 mod receipt_policy;
+mod receipt_references;
+mod receipt_words;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
@@ -44,6 +50,7 @@ mod snapshot;
 mod tests;
 
 pub use crate::cache_dir::resolve_cache_dir;
+pub use crate::commit_snapshot::CommitSnapshot;
 pub use crate::issues::{StoreIssue, StoreIssueSeverity};
 pub use crate::receipts::FileReceiptStore;
 

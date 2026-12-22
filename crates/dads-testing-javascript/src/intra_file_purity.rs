@@ -1,17 +1,25 @@
-//! Purity checks for top-level expressions, classes, and pure declarations used by
+//! Purity checks for top-level expressions and classes used by
 //! intra-file def-use analysis and load-time side-effect classification.
 
 use crate::intra_file_purity_checks::{
     binary_is_pure, identifier_is_tdz_safe, is_pure_builtin_call, is_pure_builtin_new,
-    template_is_pure, unary_is_pure,
+    unary_is_pure,
+};
+use crate::static_values::{
+    computed_key_is_pure, expr_is_primitive, iteration_is_pure, object_spread_is_pure,
+    static_member_is_pure,
 };
 use oxc_ast::ast::{
-    Argument, ArrayExpressionElement, BindingPattern, CallExpression, Class, ClassElement,
-    Declaration, ExportDefaultDeclarationKind, Expression, ObjectPropertyKind,
+    Argument, ArrayExpressionElement, CallExpression, Class, ClassElement, Expression,
+    ObjectPropertyKind,
 };
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
+
+/// Built-in superclasses whose `prototype` is a plain data property.
+const PURE_SUPERCLASS_GLOBALS: &[&str] =
+    &["Error", "TypeError", "RangeError", "Array", "Map", "Set"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum DeclNode {
@@ -24,100 +32,6 @@ pub(crate) enum DeclNode {
 pub(crate) struct PurityContext<'a> {
     pub(crate) semantic: &'a Semantic<'a>,
     pub(crate) pure_factories: &'a [String],
-}
-
-pub(crate) fn record_pure_default_export(
-    kind: &ExportDefaultDeclarationKind<'_>,
-    statement_span: Span,
-    ctx: &PurityContext<'_>,
-    out: &mut Vec<(Span, DeclNode)>,
-) -> Option<()> {
-    match kind {
-        ExportDefaultDeclarationKind::FunctionDeclaration(func) => {
-            let node = func
-                .id
-                .as_ref()
-                .and_then(|id| find_root_symbol(ctx.semantic, id.name.as_str(), id.span))
-                .map_or(DeclNode::DefaultExport, DeclNode::Symbol);
-            out.push((statement_span, node));
-            Some(())
-        }
-        ExportDefaultDeclarationKind::ClassDeclaration(class) => {
-            if !class_is_pure(class, ctx) {
-                return None;
-            }
-            let node = class
-                .id
-                .as_ref()
-                .and_then(|id| find_root_symbol(ctx.semantic, id.name.as_str(), id.span))
-                .map_or(DeclNode::DefaultExport, DeclNode::Symbol);
-            out.push((statement_span, node));
-            Some(())
-        }
-        ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => Some(()),
-        other => {
-            let expr = other.as_expression()?;
-            if !expr_is_pure(expr, ctx) {
-                return None;
-            }
-            out.push((statement_span, DeclNode::DefaultExport));
-            Some(())
-        }
-    }
-}
-
-pub(crate) fn record_pure_declaration(
-    decl: &Declaration<'_>,
-    ctx: &PurityContext<'_>,
-    out: &mut Vec<(Span, DeclNode)>,
-) -> Option<()> {
-    match decl {
-        Declaration::FunctionDeclaration(func) => {
-            let id = func.id.as_ref()?;
-            let sym = find_root_symbol(ctx.semantic, id.name.as_str(), id.span)?;
-            out.push((func.span, DeclNode::Symbol(sym)));
-            Some(())
-        }
-        Declaration::ClassDeclaration(class) => {
-            if !class_is_pure(class, ctx) {
-                return None;
-            }
-            let id = class.id.as_ref()?;
-            let sym = find_root_symbol(ctx.semantic, id.name.as_str(), id.span)?;
-            out.push((class.span, DeclNode::Symbol(sym)));
-            Some(())
-        }
-        Declaration::VariableDeclaration(var_decl) => {
-            for declarator in &var_decl.declarations {
-                let BindingPattern::BindingIdentifier(ident) = &declarator.id else {
-                    return None;
-                };
-                if let Some(init) = &declarator.init
-                    && !expr_is_pure(init, ctx)
-                {
-                    return None;
-                }
-                let sym = find_root_symbol(ctx.semantic, ident.name.as_str(), ident.span)?;
-                out.push((declarator.span, DeclNode::Symbol(sym)));
-            }
-            Some(())
-        }
-        Declaration::TSTypeAliasDeclaration(alias) => {
-            if let Some(sym) = find_root_symbol(ctx.semantic, alias.id.name.as_str(), alias.id.span)
-            {
-                out.push((alias.span, DeclNode::Symbol(sym)));
-            }
-            Some(())
-        }
-        Declaration::TSInterfaceDeclaration(iface) => {
-            if let Some(sym) = find_root_symbol(ctx.semantic, iface.id.name.as_str(), iface.id.span)
-            {
-                out.push((iface.span, DeclNode::Symbol(sym)));
-            }
-            Some(())
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn find_root_symbol(
@@ -139,28 +53,65 @@ pub(crate) fn find_root_symbol(
     })
 }
 
-pub(crate) fn class_is_pure(class: &Class<'_>, ctx: &PurityContext<'_>) -> bool {
-    if !class.decorators.is_empty() || class.heritage.is_some() {
+pub(crate) fn class_is_pure<'a>(class: &'a Class<'a>, ctx: &PurityContext<'a>) -> bool {
+    if !class.decorators.is_empty()
+        || class
+            .heritage
+            .as_ref()
+            .is_some_and(|heritage| !superclass_is_pure(&heritage.expression, ctx))
+    {
         return false;
     }
+    let key_is_pure = |computed: bool, key| !computed || computed_key_is_pure(key, ctx);
     class.body.body.iter().all(|element| match element {
         ClassElement::StaticBlock(_) => false,
         ClassElement::PropertyDefinition(prop) => {
             prop.decorators.is_empty()
-                && !prop.computed
+                && key_is_pure(prop.computed, &prop.key)
                 && (!prop.r#static || prop.value.as_ref().is_none_or(|e| expr_is_pure(e, ctx)))
         }
-        ClassElement::MethodDefinition(method) => method.decorators.is_empty() && !method.computed,
+        ClassElement::MethodDefinition(method) => {
+            method.decorators.is_empty()
+                && key_is_pure(method.computed, &method.key)
+                && method
+                    .value
+                    .params
+                    .items
+                    .iter()
+                    .all(|param| param.decorators.is_empty())
+        }
         ClassElement::AccessorProperty(prop) => {
             prop.decorators.is_empty()
-                && !prop.computed
+                && key_is_pure(prop.computed, &prop.key)
                 && (!prop.r#static || prop.value.as_ref().is_none_or(|e| expr_is_pure(e, ctx)))
         }
         ClassElement::TSIndexSignature(_) => true,
     })
 }
 
-pub(crate) fn expr_is_pure(expr: &Expression<'_>, ctx: &PurityContext<'_>) -> bool {
+/// `extends` reads `superclass.prototype` at load. That runs no user code for a built-in error or
+/// for a class declared earlier in the same module; any other superclass is unknown.
+fn superclass_is_pure(superclass: &Expression<'_>, ctx: &PurityContext<'_>) -> bool {
+    let Expression::Identifier(ident) = unwrap_transparent_expr(superclass) else {
+        return false;
+    };
+    let scoping = ctx.semantic.scoping();
+    match ident
+        .reference_id
+        .get()
+        .and_then(|reference| scoping.get_reference(reference).symbol_id())
+    {
+        None => {
+            PURE_SUPERCLASS_GLOBALS.contains(&ident.name.as_str())
+                && identifier_is_tdz_safe(ident, ctx.semantic)
+        }
+        Some(symbol) => {
+            scoping.symbol_flags(symbol).is_class() && identifier_is_tdz_safe(ident, ctx.semantic)
+        }
+    }
+}
+
+pub(crate) fn expr_is_pure<'a>(expr: &'a Expression<'a>, ctx: &PurityContext<'a>) -> bool {
     match expr {
         Expression::ArrowFunctionExpression(_)
         | Expression::FunctionExpression(_)
@@ -172,16 +123,31 @@ pub(crate) fn expr_is_pure(expr: &Expression<'_>, ctx: &PurityContext<'_>) -> bo
         | Expression::StringLiteral(_) => true,
         Expression::Identifier(ident) => identifier_is_tdz_safe(ident, ctx.semantic),
         Expression::ClassExpression(class) => class_is_pure(class, ctx),
-        Expression::TemplateLiteral(tpl) => template_is_pure(tpl, ctx),
+        Expression::TemplateLiteral(_) => expr_is_primitive(expr, ctx),
         Expression::ArrayExpression(arr) => arr.elements.iter().all(|el| match el {
             ArrayExpressionElement::Elision(_) => true,
-            ArrayExpressionElement::SpreadElement(_) => false,
+            ArrayExpressionElement::SpreadElement(spread) => {
+                iteration_is_pure(&spread.argument, ctx)
+            }
             other => other.as_expression().is_some_and(|e| expr_is_pure(e, ctx)),
         }),
         Expression::ObjectExpression(obj) => obj.properties.iter().all(|prop| match prop {
-            ObjectPropertyKind::SpreadProperty(_) => false,
-            ObjectPropertyKind::ObjectProperty(p) => !p.computed && expr_is_pure(&p.value, ctx),
+            ObjectPropertyKind::SpreadProperty(spread) => {
+                object_spread_is_pure(&spread.argument, ctx)
+            }
+            ObjectPropertyKind::ObjectProperty(p) => {
+                (!p.computed || computed_key_is_pure(&p.key, ctx)) && expr_is_pure(&p.value, ctx)
+            }
         }),
+        Expression::StaticMemberExpression(member) => static_member_is_pure(member, ctx),
+        Expression::LogicalExpression(logical) => {
+            expr_is_pure(&logical.left, ctx) && expr_is_pure(&logical.right, ctx)
+        }
+        Expression::ConditionalExpression(conditional) => {
+            expr_is_pure(&conditional.test, ctx)
+                && expr_is_pure(&conditional.consequent, ctx)
+                && expr_is_pure(&conditional.alternate, ctx)
+        }
         Expression::UnaryExpression(u) => unary_is_pure(u, ctx),
         Expression::BinaryExpression(b) => binary_is_pure(b, ctx),
         Expression::ParenthesizedExpression(p) => expr_is_pure(&p.expression, ctx),
@@ -191,18 +157,16 @@ pub(crate) fn expr_is_pure(expr: &Expression<'_>, ctx: &PurityContext<'_>) -> bo
         Expression::TSTypeAssertion(e) => expr_is_pure(&e.expression, ctx),
         Expression::CallExpression(call) => {
             !call.optional
-                && arguments_are_pure(&call.arguments, ctx)
-                && ((call.pure && callee_is_pure_reference(&call.callee, ctx))
-                    || is_pure_builtin_call(call, ctx)
-                    || call_matches_pure_factory(call, ctx))
+                && (is_pure_builtin_call(call, ctx)
+                    || (arguments_are_pure(&call.arguments, ctx)
+                        && ((call.pure && callee_is_pure_reference(&call.callee, ctx))
+                            || call_matches_pure_factory(call, ctx))))
         }
         Expression::NewExpression(new_expr) => {
-            (new_expr.pure
-                && callee_is_pure_reference(&new_expr.callee, ctx)
-                && arguments_are_pure(&new_expr.arguments, ctx))
-                || is_pure_builtin_new(new_expr, ctx)
+            is_pure_builtin_new(new_expr, ctx)
                 || (arguments_are_pure(&new_expr.arguments, ctx)
-                    && callee_matches_pure_factory(&new_expr.callee, ctx))
+                    && ((new_expr.pure && callee_is_pure_reference(&new_expr.callee, ctx))
+                        || callee_matches_pure_factory(&new_expr.callee, ctx)))
         }
         _ => false,
     }
@@ -221,7 +185,7 @@ pub(crate) fn unwrap_transparent_expr<'a>(mut expr: &'a Expression<'a>) -> &'a E
     }
 }
 
-fn arguments_are_pure(arguments: &[Argument<'_>], ctx: &PurityContext<'_>) -> bool {
+fn arguments_are_pure<'a>(arguments: &'a [Argument<'a>], ctx: &PurityContext<'a>) -> bool {
     arguments.iter().all(|arg| match arg {
         Argument::SpreadElement(_) => false,
         other => other
@@ -230,7 +194,7 @@ fn arguments_are_pure(arguments: &[Argument<'_>], ctx: &PurityContext<'_>) -> bo
     })
 }
 
-fn callee_is_pure_reference(callee: &Expression<'_>, ctx: &PurityContext<'_>) -> bool {
+fn callee_is_pure_reference<'a>(callee: &'a Expression<'a>, ctx: &PurityContext<'a>) -> bool {
     match unwrap_transparent_expr(callee) {
         Expression::Identifier(_) => true,
         Expression::StaticMemberExpression(member) => {
@@ -266,7 +230,7 @@ fn callee_matches_pure_factory(callee: &Expression<'_>, ctx: &PurityContext<'_>)
     })
 }
 
-fn call_matches_pure_factory(call: &CallExpression<'_>, ctx: &PurityContext<'_>) -> bool {
+fn call_matches_pure_factory<'a>(call: &'a CallExpression<'a>, ctx: &PurityContext<'a>) -> bool {
     if ctx.pure_factories.is_empty() {
         return false;
     }
@@ -283,7 +247,10 @@ fn call_matches_pure_factory(call: &CallExpression<'_>, ctx: &PurityContext<'_>)
     false
 }
 
-fn call_matches_wildcard_pure_factory(call: &CallExpression<'_>, ctx: &PurityContext<'_>) -> bool {
+fn call_matches_wildcard_pure_factory<'a>(
+    call: &'a CallExpression<'a>,
+    ctx: &PurityContext<'a>,
+) -> bool {
     if let Some(path) = callee_dotted_path(&call.callee)
         && ctx.pure_factories.iter().any(|pattern| {
             pattern.strip_suffix(".*").is_some_and(|prefix| {

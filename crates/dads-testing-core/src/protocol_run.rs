@@ -48,6 +48,9 @@ pub struct RunCounts {
     pub not_applicable: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cached: usize,
+    /// Selected test files of file-narrowed tasks whose own receipt stood in for running them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cached_files: usize,
 }
 
 fn is_false(value: &bool) -> bool {

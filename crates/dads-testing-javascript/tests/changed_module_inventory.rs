@@ -137,7 +137,7 @@ fn refuses_a_non_utf8_changed_path_inventory() -> Result<(), Box<dyn Error>> {
     fs::write(
         &shim,
         r#"#!/bin/sh
-if [ "$#" -eq 6 ] && [ "$1" = diff ] && [ "$2" = --name-only ] && [ "$3" = --no-renames ] && [ "$4" = -z ] && [ "$6" = -- ]; then
+if [ "$#" -eq 7 ] && [ "$1" = diff ] && [ "$2" = --relative ] && [ "$3" = --name-only ] && [ "$4" = --no-renames ] && [ "$5" = -z ] && [ "$7" = -- ]; then
     printf 'invalid-\377.txt\000' > "$DADS_JS_EVIDENCE_INVENTORY_MARKER"
     printf 'invalid-\377.txt\000'
     exit 0

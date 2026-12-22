@@ -33,6 +33,15 @@ pub(crate) struct VitestDiscovery {
 
 /// Ensures discovered Vitest commands always run non-interactively (`vitest run`) instead of
 /// entering watch mode when `CI` is unset.
+/// Whether `execution` starts Vitest itself, so that appended flags reach it.
+pub(crate) fn runs_vitest(execution: &TaskExecution) -> bool {
+    !execution.shell
+        && (execution.executable == "vitest"
+            || execution.executable.ends_with("/vitest")
+            || (execution.executable == "npx"
+                && execution.args.first().map(String::as_str) == Some("vitest")))
+}
+
 pub(crate) fn normalize_vitest_run_args(execution: &mut TaskExecution) {
     let non_run_subcommands = [
         "run",
@@ -170,7 +179,7 @@ pub(crate) fn inspect_project_vitest_config(
     }
 }
 
-fn find_vitest_config(workspace_root: &Path, project_root: &str) -> Option<String> {
+pub(crate) fn find_vitest_config(workspace_root: &Path, project_root: &str) -> Option<String> {
     for name in VITEST_CONFIG_CANDIDATES {
         let rel = if project_root == "." {
             (*name).to_owned()

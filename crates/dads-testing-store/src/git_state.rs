@@ -83,7 +83,15 @@ fn resolve_commit(workspace: &Path, reference: &str) -> Option<String> {
 fn changed_paths(workspace: &Path) -> Option<Vec<String>> {
     let mut paths = git(
         workspace,
-        &["diff", "--no-renames", "--name-only", "-z", "HEAD", "--"],
+        &[
+            "diff",
+            "--relative",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            "HEAD",
+            "--",
+        ],
     )?
     .split('\0')
     .filter(|path| !path.is_empty())

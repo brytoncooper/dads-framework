@@ -5,7 +5,7 @@
 //! never scanned. Outside a Git repository (such as standalone test fixtures), it falls back to
 //! directory traversal with a conservative ignore list.
 
-use crate::external_packages::ExternalPackageIndex;
+use crate::external_packages::{AliasResolution, ExternalPackageIndex};
 use crate::facts::JsUncertainty;
 use crate::workspace::{git_output, is_javascript_path, uncertainty, workspace_relative_path};
 use std::collections::HashSet;
@@ -35,6 +35,9 @@ const IGNORED_DIRS: &[&str] = &[
 #[derive(Debug, Default)]
 pub(crate) struct WorkspaceFileIndex {
     files: Vec<String>,
+    /// Files Git reports inside build-output directories (a committed `dist/`). They stay out of
+    /// `files`, so directory reads never expand into them, but a change to one is still observed.
+    build_output_files: Vec<String>,
     canonical_root: Option<PathBuf>,
     external_packages: ExternalPackageIndex,
 }
@@ -42,19 +45,48 @@ pub(crate) struct WorkspaceFileIndex {
 impl WorkspaceFileIndex {
     pub(crate) fn build(workspace_root: &Path) -> Self {
         let canonical_root = workspace_root.canonicalize().ok();
-        let mut files = collect_git_workspace_files(workspace_root).unwrap_or_else(|| {
-            let mut discovered = Vec::new();
-            collect_all_workspace_files(workspace_root, workspace_root, &mut discovered);
-            discovered
-        });
+        let (mut files, mut build_output_files) = collect_git_workspace_files(workspace_root)
+            .unwrap_or_else(|| {
+                let mut discovered = Vec::new();
+                collect_all_workspace_files(workspace_root, workspace_root, &mut discovered);
+                (discovered, Vec::new())
+            });
         files.sort();
         files.dedup();
+        build_output_files.sort();
         let external_packages = ExternalPackageIndex::build(workspace_root, &files);
         Self {
             files,
+            build_output_files,
             canonical_root,
             external_packages,
         }
+    }
+
+    /// True when an edit to `rel` would show up as a changed path. Gitignored build output does
+    /// not, so an edge to it would hide the change instead of carrying it.
+    pub(crate) fn observes_changes_to(&self, rel: &str) -> bool {
+        [&self.files, &self.build_output_files]
+            .iter()
+            .any(|sorted| {
+                sorted
+                    .binary_search_by(|path| path.as_str().cmp(rel))
+                    .is_ok()
+            })
+    }
+
+    pub(crate) fn file_dependency_entry(
+        &self,
+        importer_path: &str,
+        specifier: &str,
+        alias_resolution: AliasResolution,
+    ) -> Option<PathBuf> {
+        self.external_packages.file_dependency_entry(
+            self.canonical_root()?,
+            importer_path,
+            specifier,
+            alias_resolution,
+        )
     }
 
     pub(crate) fn canonical_root(&self) -> Option<&Path> {
@@ -87,7 +119,8 @@ pub(crate) fn is_ignored_workspace_rel_path(rel: &str) -> bool {
         .any(|segment| IGNORED_DIRS.contains(&segment))
 }
 
-fn collect_git_workspace_files(workspace_root: &Path) -> Option<Vec<String>> {
+/// Git-visible files on disk, split into sources and build outputs (see `IGNORED_DIRS`).
+fn collect_git_workspace_files(workspace_root: &Path) -> Option<(Vec<String>, Vec<String>)> {
     let output = git_output(
         workspace_root,
         &[
@@ -116,6 +149,7 @@ fn collect_git_workspace_files(workspace_root: &Path) -> Option<Vec<String>> {
             )
         });
     let mut files = Vec::new();
+    let mut build_output_files = Vec::new();
     for raw in output.split(|byte| *byte == 0) {
         if raw.is_empty() {
             continue;
@@ -124,18 +158,20 @@ fn collect_git_workspace_files(workspace_root: &Path) -> Option<Vec<String>> {
             continue;
         };
         let normalized = rel.replace('\\', "/");
-        if is_ignored_workspace_rel_path(&normalized) {
-            continue;
-        }
         let exists = match &deleted {
             Some(deleted_set) => !deleted_set.contains(&normalized),
             None => workspace_root.join(&normalized).is_file(),
         };
-        if exists {
+        if !exists {
+            continue;
+        }
+        if is_ignored_workspace_rel_path(&normalized) {
+            build_output_files.push(normalized);
+        } else {
             files.push(normalized);
         }
     }
-    Some(files)
+    Some((files, build_output_files))
 }
 
 fn collect_all_workspace_files(workspace_root: &Path, directory: &Path, files: &mut Vec<String>) {

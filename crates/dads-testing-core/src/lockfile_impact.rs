@@ -1,15 +1,16 @@
 //! Fail-closed lockfile package-diff narrowing, mirroring the machine-checked soundness proof in
 //! `proofs/dad-test/DadTest/LockfileNarrowing.lean`.
 
+use crate::git::read_git_file;
 use crate::graph::DependencyGraph;
 use crate::lockfile_parse::{
-    is_toolchain_package, only_dependency_blocks_changed, parse_lockfile_v3_packages,
+    PackageSnapshot, is_toolchain_package, only_dependency_blocks_changed,
+    parse_lockfile_v3_packages,
 };
 use crate::protocol::{IssueScope, IssueSeverity, PlanIssue, ResolvedScope};
+use crate::scope::read_target_file;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const LOCKFILE_PATH: &str = "package-lock.json";
 const MANIFEST_PATH: &str = "package.json";
@@ -77,7 +78,12 @@ pub(crate) fn analyze_lockfile_impact(
         return report;
     }
 
-    report.seeded_modules = graph.modules_importing_external_packages(&diff.impacted_packages);
+    let mut seeded: BTreeSet<String> = graph
+        .modules_importing_external_packages(&diff.impacted_packages)
+        .into_iter()
+        .collect();
+    seeded.extend(graph.modules_importing_linked_packages(&diff.relinked_packages));
+    report.seeded_modules = seeded.into_iter().collect();
     report.handled_paths.insert(LOCKFILE_PATH.to_owned());
     if pkg_changed {
         report.handled_paths.insert(MANIFEST_PATH.to_owned());
@@ -134,8 +140,11 @@ fn validate_manifest_change(
     true
 }
 
+#[derive(Default)]
 struct LockfileDiffOutcome {
     impacted_packages: BTreeSet<String>,
+    /// Packages whose workspace link was added, removed, or pointed at another directory.
+    relinked_packages: BTreeSet<String>,
     newly_added_only: bool,
     must_widen: bool,
     widen_reason: Option<String>,
@@ -190,12 +199,11 @@ fn diff_lockfiles_v3(base_raw: &str, head_raw: &str) -> Option<LockfileDiffOutco
     for pkg in &direct_changed {
         if !all_packages.contains(pkg) {
             return Some(LockfileDiffOutcome {
-                impacted_packages: BTreeSet::new(),
-                newly_added_only: false,
                 must_widen: true,
                 widen_reason: Some(format!(
                     "Changed package {pkg} is missing from parsed lockfile packages."
                 )),
+                ..LockfileDiffOutcome::default()
             });
         }
         if closure.insert(pkg.clone()) {
@@ -219,9 +227,9 @@ fn diff_lockfiles_v3(base_raw: &str, head_raw: &str) -> Option<LockfileDiffOutco
             );
             return Some(LockfileDiffOutcome {
                 impacted_packages: closure,
-                newly_added_only: false,
                 must_widen: true,
                 widen_reason: Some(reason),
+                ..LockfileDiffOutcome::default()
             });
         }
         if existing_changed_or_removed.contains(pkg) && existing_with_bin_or_install.contains(pkg) {
@@ -230,43 +238,37 @@ fn diff_lockfiles_v3(base_raw: &str, head_raw: &str) -> Option<LockfileDiffOutco
             );
             return Some(LockfileDiffOutcome {
                 impacted_packages: closure,
-                newly_added_only: false,
                 must_widen: true,
                 widen_reason: Some(reason),
+                ..LockfileDiffOutcome::default()
             });
         }
     }
 
     Some(LockfileDiffOutcome {
         impacted_packages: closure,
+        relinked_packages: relinked_packages(&base_map, &head_map),
         newly_added_only: existing_changed_or_removed.is_empty() && !newly_added.is_empty(),
         must_widen: false,
         widen_reason: None,
     })
 }
-
-fn read_git_file(workspace_root: &Path, rev: &str, relative_path: &str) -> Option<String> {
-    let spec = format!("{rev}:{relative_path}");
-    let output = Command::new("git")
-        .args(["show", &spec])
-        .current_dir(workspace_root)
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8(output.stdout).ok())
-        .flatten()
-}
-
-fn read_target_file(
-    workspace_root: &Path,
-    scope: &ResolvedScope,
-    relative_path: &str,
-) -> Option<String> {
-    if scope.kind == "commit-to-commit" {
-        read_git_file(workspace_root, scope.head.as_deref()?, relative_path)
-    } else {
-        fs::read_to_string(workspace_root.join(relative_path)).ok()
-    }
+fn relinked_packages(
+    base_map: &BTreeMap<String, PackageSnapshot>,
+    head_map: &BTreeMap<String, PackageSnapshot>,
+) -> BTreeSet<String> {
+    base_map
+        .keys()
+        .chain(head_map.keys())
+        .filter(|key| {
+            let (base, head) = (base_map.get(*key), head_map.get(*key));
+            base != head
+                && [base, head]
+                    .into_iter()
+                    .flatten()
+                    .any(|entry| entry.is_link)
+        })
+        .filter_map(|key| key.rsplit_once("node_modules/"))
+        .map(|(_, installed_name)| installed_name.to_owned())
+        .collect()
 }

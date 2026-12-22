@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import { compileAccess } from "@dads-framework/access";
 import { relationshipWrite } from "@dads-framework/access/runtime";
-import { withSystemActor } from "@dads-framework/core/audit-actor";
+import { currentAuditActor, withSystemActor } from "@dads-framework/core/audit-actor";
 import { mintUuidV7 } from "@dads-framework/core/contract";
 import { createHttpApp, registerRoutes } from "@dads-framework/http";
+import { createPostgresConnection } from "@dads-framework/postgres";
 import { sql } from "drizzle-orm";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { expect, it } from "vitest";
@@ -114,19 +115,29 @@ it("rechecks permission after the HTTP gate and rolls back data and access toget
         db.execute(sql`INSERT INTO starter_note (id, tenant_id, text) VALUES (${noteId}, ${tenant.id}, 'Before')`),
       );
       let attempts = 0;
-      await expect(
-        withSystemActor("test", () =>
-          writeWithPermission({ subject, resourceId: tenant.id, permission: notesPermission }, async (tx) => {
-            attempts += 1;
-            await db.execute(sql`UPDATE starter_note SET text = 'Other commit' WHERE id = ${noteId}`);
-            await tx.execute(sql`UPDATE starter_note SET text = 'Stale write' WHERE id = ${noteId}`);
-          }),
-        ),
-      ).rejects.toMatchObject({
-        kind: "conflict",
-        code: "POSTGRES_CONFLICT",
-        details: { retryable: true },
-      });
+      const otherSession = createPostgresConnection(
+        { connectionString: databaseUrl, schema: {}, maxConnections: 1, auditActorSource: currentAuditActor },
+        { error: () => undefined },
+      );
+      try {
+        await expect(
+          withSystemActor("test", () =>
+            writeWithPermission({ subject, resourceId: tenant.id, permission: notesPermission }, async (tx) => {
+              attempts += 1;
+              await otherSession.drizzle.execute(
+                sql`UPDATE starter_note SET text = 'Other commit' WHERE id = ${noteId}`,
+              );
+              await tx.execute(sql`UPDATE starter_note SET text = 'Stale write' WHERE id = ${noteId}`);
+            }),
+          ),
+        ).rejects.toMatchObject({
+          kind: "conflict",
+          code: "POSTGRES_CONFLICT",
+          details: { retryable: true },
+        });
+      } finally {
+        await otherSession.close();
+      }
       expect(attempts).toBe(1);
       expect((await db.execute(sql`SELECT text FROM starter_note WHERE id = ${noteId}`)).rows).toEqual([
         { text: "Other commit" },

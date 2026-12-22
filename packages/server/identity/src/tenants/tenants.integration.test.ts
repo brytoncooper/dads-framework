@@ -1,7 +1,7 @@
 import { actor, compileAccess } from "@dads-framework/access";
 import type { AuditLogScope, AuditTriggerConfiguration } from "@dads-framework/audit";
 import type { FeatureFlagContext, TenantDirectory } from "@dads-framework/feature-flags";
-import { createPostgresConnection, type PostgresConnection } from "@dads-framework/postgres";
+import { createPostgresConnection, type PgPool, type PostgresConnection } from "@dads-framework/postgres";
 import {
   PostgresAuthorization,
   relationshipSchemaMigration,
@@ -31,6 +31,7 @@ describe("two tenants on Postgres", () => {
   let tenants: Tenants;
   let directory: TenantDirectory;
   let database: PostgresConnection;
+  let probePool: PgPool;
   let duringAuthorization: (() => Promise<void>) | undefined;
   const clock = { now: new Date("2026-11-20T06:00:00Z") };
 
@@ -49,6 +50,7 @@ describe("two tenants on Postgres", () => {
     migration.sql(relationshipSchemaMigration.sql);
     installTenantSchemaV2(migration);
     await postgres.pool.query(migration.getSql());
+    probePool = postgres.pool;
     database = createPostgresConnection(
       { connectionString: postgres.connectionString, schema: {} },
       { error: () => undefined },
@@ -205,7 +207,7 @@ describe("two tenants on Postgres", () => {
           account: { ...account, email: "proof@example.test" },
         });
         await expect(
-          database.pool.query("SELECT tenant_id FROM tenant_invitation WHERE tenant_id = $1 FOR UPDATE NOWAIT", [
+          probePool.query("SELECT tenant_id FROM tenant_invitation WHERE tenant_id = $1 FOR UPDATE NOWAIT", [
             tenant.id,
           ]),
         ).rejects.toMatchObject({ code: "55P03" });
@@ -236,7 +238,7 @@ describe("two tenants on Postgres", () => {
     const probe = async () => {
       // Role revocation needs this exact exclusive row lock.
       await expect(
-        database.pool.query(
+        probePool.query(
           "SELECT account_id FROM tenant_membership WHERE tenant_id = $1 AND account_id = $2 FOR UPDATE NOWAIT",
           [tenant.id, admin.id],
         ),

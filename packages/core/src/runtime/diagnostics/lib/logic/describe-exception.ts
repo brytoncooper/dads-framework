@@ -23,12 +23,27 @@
  *   line beside the stack, keyed by request id. `request_log` gets the type
  *   and the fingerprint, because a message can quote whatever a user typed
  *   and that table is bounded only by retention.
+ *
+ * A cause is described too, but never reaches the fingerprint: the fault is
+ * where the application went wrong, not what it was told on the way down.
  */
+
+import { causesOf } from "./cause-chain.js";
+import { postgresErrorMetadata, type PostgresErrorMetadata } from "./postgres-error-metadata.js";
 
 /** How many in-repo frames identify a fault; deeper ones are its context. */
 const FINGERPRINT_FRAMES = 3;
 const MAX_MESSAGE = 2_000;
 const MAX_TYPE = 200;
+
+/** One error behind the fault. Log line and report only, never a column. */
+export type DescribedCause = {
+  readonly type: string;
+  readonly message: string;
+  readonly stack: string | undefined;
+  /** Present only on an error a Postgres driver raised. */
+  readonly postgres?: PostgresErrorMetadata;
+};
 
 export type DescribedException = {
   /** The exception's class — `TypeError`, `DomainError`, `ZodError`. */
@@ -38,17 +53,38 @@ export type DescribedException = {
   readonly fingerprint: string;
   /** The stack as it was, for the log line. Never stored in a column. */
   readonly stack: string | undefined;
+  /** Present only when the fault itself is an error a Postgres driver raised. */
+  readonly postgres?: PostgresErrorMetadata;
+  /** What caused it, nearest first; empty when nothing did. At most four. */
+  readonly causes: readonly DescribedCause[];
 };
 
 export function describeException(error: unknown): DescribedException {
-  const type = exceptionType(error);
-  const stack = error instanceof Error ? error.stack : undefined;
+  const described = describeError(error);
   return {
-    type,
-    message: exceptionMessage(error),
-    fingerprint: fingerprintOf(type, stack),
-    stack,
+    ...described,
+    fingerprint: fingerprintOf(described.type, described.stack),
+    causes: causesOf(error).flatMap(describeCause),
   };
+}
+
+function describeError(error: unknown): DescribedCause {
+  const postgres = postgresErrorMetadata(error);
+  return {
+    type: exceptionType(error),
+    message: exceptionMessage(error),
+    stack: error instanceof Error ? error.stack : undefined,
+    ...(postgres === undefined ? {} : { postgres }),
+  };
+}
+
+/** A cause that cannot be read is left out: it must not cost the report of its fault. */
+function describeCause(cause: unknown): readonly DescribedCause[] {
+  try {
+    return [describeError(cause)];
+  } catch {
+    return [];
+  }
 }
 
 function exceptionType(error: unknown): string {

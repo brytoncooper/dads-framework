@@ -39,7 +39,9 @@ describe("ListViewTabs", () => {
   it("names the row and marks only the active view", () => {
     render(<StatusTabs />);
 
-    expect(screen.getByRole("tablist", { name: "Order Status" })).toBeDefined();
+    const tablist = screen.getByRole("tablist", { name: "Order Status" });
+    expect(tablist).toBeDefined();
+    expect(tablist.className).toContain("shrink-0");
     const open = screen.getByRole("tab", { name: "Open 12" });
     expect(open.getAttribute("aria-selected")).toBe("true");
     expect(open.getAttribute("aria-controls")).toBe("orders-list");
@@ -76,8 +78,33 @@ describe("ListViewTabs", () => {
     );
 
     const counts = [...container.querySelectorAll('[data-slot="list-view-count"]')];
+    expect(counts[0]?.className).toContain("bg-card");
     expect(counts[0]?.className).toContain("text-destructive");
+    expect(counts[0]?.className).toContain("border-border");
+    expect(counts[0]?.className).not.toContain("bg-destructive");
     expect(counts[1]?.className).not.toContain("text-destructive");
+  });
+
+  it("shows a decorative icon before the label without changing the tab's name", () => {
+    render(
+      <ListViewTabs
+        label="Order Status"
+        views={[
+          {
+            value: "OPEN",
+            label: "Open",
+            icon: <svg data-testid="tab-icon" />,
+          },
+        ]}
+        value="OPEN"
+        onValueChange={() => undefined}
+      />,
+    );
+
+    const tab = screen.getByRole("tab", { name: "Open" });
+    const icon = screen.getByTestId("tab-icon");
+    expect(tab.firstElementChild?.contains(icon)).toBe(true);
+    expect(tab.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("chooses a view on click", () => {

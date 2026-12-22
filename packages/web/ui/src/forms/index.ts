@@ -4,6 +4,7 @@ export * from "./components/ui/date-range-field.js";
 export * from "./components/ui/field.js";
 export * from "./components/ui/input.js";
 export * from "./components/ui/input-group.js";
+export * from "./components/ui/input-otp.js";
 export * from "./components/ui/label.js";
 export * from "./components/ui/radio-group.js";
 export * from "./components/ui/remote-combobox.js";

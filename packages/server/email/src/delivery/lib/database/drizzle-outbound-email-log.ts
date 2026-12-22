@@ -1,10 +1,13 @@
-import { count, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, sql, type SQL } from "drizzle-orm";
 
 import type { DrizzleHandle } from "@dads-framework/postgres";
 
 import { type EmailEnvelope, emailEnvelopeSchema } from "../email-envelope.js";
+import { containsPattern } from "../logic/contains-pattern.js";
 import type { OutboundEmailId, OutboundEmailStatus } from "../outbound-email-status.js";
 import { outboundEmail } from "./generated-tables/outbound-emails.tables.js";
+import { outboundEmailColumnFilterSql } from "./outbound-email-column-filter-sql.js";
+import type { OutboundEmailColumnFilter } from "./outbound-email-column-filters.js";
 import { outboundEmailPropsSchema } from "./outbound-email-props.js";
 
 /** One outbox row as an operator reads it back: what was asked for and how it went. */
@@ -25,6 +28,8 @@ export type OutboundEmailLogEntry = {
 export type OutboundEmailLogQuery = {
   /** Part of a To, Cc or Bcc address, matched case-insensitively. */
   readonly recipient?: string;
+  /** Narrows the page and its total; ANDed with `recipient`. */
+  readonly columnFilter?: OutboundEmailColumnFilter | undefined;
   readonly offset: number;
   readonly limit: number;
 };
@@ -43,7 +48,10 @@ export class DrizzleOutboundEmailLog {
   constructor(private readonly db: DrizzleHandle) {}
 
   async list(query: OutboundEmailLogQuery): Promise<OutboundEmailLogPage> {
-    const where = query.recipient === undefined ? undefined : addressedTo(query.recipient);
+    const where = and(
+      query.recipient === undefined ? undefined : addressedTo(query.recipient),
+      outboundEmailColumnFilterSql(query.columnFilter),
+    );
     const [rows, totals] = await Promise.all([
       this.db
         .select()
@@ -66,7 +74,7 @@ export class DrizzleOutboundEmailLog {
 
 /** Any To, Cc or Bcc address containing the text, with LIKE wildcards taken literally. */
 function addressedTo(recipient: string): SQL {
-  const pattern = `%${recipient.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+  const pattern = containsPattern(recipient);
   return sql`EXISTS (
     SELECT 1 FROM jsonb_array_elements(
       coalesce(${outboundEmail.envelope} -> 'to', '[]'::jsonb)

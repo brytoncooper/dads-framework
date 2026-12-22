@@ -16,6 +16,7 @@ export {
   type AuthorizationReadFreshness,
   type AuthorizationWarning,
   beginRequestWork,
+  captureDatabaseQueryCharge,
   countAuthorizationCheck,
   countAuthorizationLookupSize,
   countAuthorizationReadFreshness,

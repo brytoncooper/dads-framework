@@ -17,7 +17,7 @@ const NO_EDGES: ScrollerEdges = {
 /**
  * Which edges of the scroller behind `scrollerRef` hide content, and how wide
  * the columns pinned to each side really render (`data-pinned` header cells),
- * so an edge fade can start past them rather than over them.
+ * so scroll cues can sit past them rather than over them.
  *
  * Re-measured on scroll and whenever the scroller or anything inside it
  * resizes, so the answer follows window resizes, loaded rows, and columns the

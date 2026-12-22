@@ -29,6 +29,8 @@ describe("dataTableCopy", () => {
     expect(translate(dataTableCopy, "en", "dataTable.filter.heading.empty")).toBe("No Filters Applied");
     expect(translate(dataTableCopy, "en", "dataTable.sort.heading.empty")).toBe("No Sorting Applied");
     expect(translate(dataTableCopy, "en", "dataTable.sort.heading.active")).toBe("Sort By");
+    expect(translate(dataTableCopy, "en", "dataTable.export.action.generateCsv")).toBe("Export CSV");
+    expect(translate(dataTableCopy, "en", "dataTable.export.columns.legend")).toBe("Columns to Include");
   });
 
   it("resolves whole dynamic and plural phrases", () => {
@@ -38,8 +40,10 @@ describe("dataTableCopy", () => {
     expect(translate(dataTableCopy, "en", "dataTable.pagination.selectedRows", { totalCount: 8 }, 3)).toBe(
       "3 of 8 rows selected.",
     );
-    expect(translate(dataTableCopy, "en", "dataTable.columns.hiddenCount", {}, 1)).toBe("1 Column Hidden");
-    expect(translate(dataTableCopy, "en", "dataTable.columns.hiddenCount", {}, 4)).toBe("4 Columns Hidden");
+    expect(translate(dataTableCopy, "en", "dataTable.columns.hiddenCount", {}, 1)).toBe("1 Hidden");
+    expect(translate(dataTableCopy, "en", "dataTable.columns.noteHidden", {}, 1)).toBe("1 Column Hidden");
+    expect(translate(dataTableCopy, "en", "dataTable.columns.noteHidden", {}, 4)).toBe("4 Columns Hidden");
+    expect(translate(dataTableCopy, "en", "dataTable.columns.menuWithHidden", {}, 4)).toBe("Settings, 4 Hidden");
     expect(
       translate(dataTableCopy, "en", "dataTable.sortable.movedDown", {
         itemId: "status",

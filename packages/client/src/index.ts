@@ -44,7 +44,13 @@ export {
   type ApiResponseObserver,
   type RequestMetadataProvider,
 } from "./lib/request-metadata.js";
-export type { HttpMethod, ApiRequestHeaders } from "./lib/send-api-request.js";
+export {
+  sendApiRequest,
+  type ApiRequestDispatch,
+  type ApiRequestHeaders,
+  type HttpMethod,
+} from "./lib/send-api-request.js";
+export { classifyCreateMutationFailure, type CreateSaveFailureKind } from "./lib/create-failure.js";
 export {
   FAILURE_PRESENTED_INLINE,
   isFailurePresentedInline,

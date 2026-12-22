@@ -1,3 +1,5 @@
+import type { WorkbookGridSheetSpec } from "./workbook-grid-spec.js";
+
 /**
  * One column of a generated workbook.
  */
@@ -23,6 +25,12 @@ export type WorkbookColumn = {
    * exact.
    */
   readonly cellKind?: "date" | "time" | "number" | "text";
+  /**
+   * An Excel number format, such as `0.000`, in place of the one `cellKind`
+   * uses. It changes how the cell reads, never the value stored in it. A
+   * column with a format and no `cellKind` is a `number` column.
+   */
+  readonly numberFormat?: string;
 };
 
 /** One table or reference sheet of a generated workbook. */
@@ -53,7 +61,7 @@ export type WorkbookInstructionSheetSpec = {
   readonly instructions: readonly WorkbookInstruction[];
 };
 
-export type WorkbookSheetSpec = WorkbookTableSheetSpec | WorkbookInstructionSheetSpec;
+export type WorkbookSheetSpec = WorkbookTableSheetSpec | WorkbookInstructionSheetSpec | WorkbookGridSheetSpec;
 
 /** Version and context hints stored on the workbook's very-hidden metadata sheet. */
 export type WorkbookMetadata = {
@@ -61,8 +69,6 @@ export type WorkbookMetadata = {
   readonly formatVersion: number;
   readonly values?: Readonly<Record<string, string>>;
 };
-
-export const WORKBOOK_METADATA_SHEET_NAME = "_Workbook Metadata";
 
 /**
  * Everything `buildWorkbook` needs to produce a template: one or more visible

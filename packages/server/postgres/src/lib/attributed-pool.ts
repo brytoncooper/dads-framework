@@ -2,7 +2,8 @@
  * The attributed pool: every connection checkout carries who is writing.
  *
  * ADR-0112 makes attribution a property of the CONNECTION rather than of the
- * call site. The `audit_record` trigger reads `dads.audit_actor` out of the
+ * call site. The `audit_record` trigger reads the actor setting
+ * (`dads.audit_actor`, unless the application names its own) out of the
  * session and refuses any write that reaches it unattributed, so something has
  * to put the actor there before the caller's first statement. That something
  * lives here, because the checkout is the one place every writer passes
@@ -33,9 +34,10 @@
  */
 
 import { Pool, type PoolClient, type PoolConfig } from "pg";
-import { AUDIT_ACTOR_SETTING, serializeAuditActor, type AuditActor } from "@dads-framework/core/audit-actor";
+import { serializeAuditActor, type AuditActor } from "@dads-framework/core/audit-actor";
 
-import { countStatementsOn } from "./counting-client.js";
+import { checkedAuditActorSettingName, DEFAULT_AUDIT_ACTOR_SETTING_NAME } from "./audit-actor-setting-name.js";
+import { countStatementsOn, queryWithoutCounting } from "./counting-client.js";
 
 /**
  * Where the pool reads the actor at checkout time. Production passes
@@ -73,7 +75,7 @@ export type StampableClient = ActorStampableClient & {
 };
 
 /**
- * Sets `dads.audit_actor` on `client` to `actor`, or to the empty string —
+ * Sets the actor setting on `client` to `actor`, or to the empty string —
  * the value the trigger refuses — when there is none. Exactly one statement,
  * so attributing a connection costs one round trip whatever the caller goes on
  * to do.
@@ -82,16 +84,24 @@ export type StampableClient = ActorStampableClient & {
  * call this once after connecting; the setting is session level, so every
  * statement that follows on that connection carries it.
  */
-export async function stampClientWithActor(client: ActorStampableClient, actor: AuditActor | undefined): Promise<void> {
-  await client.query(AUDIT_ACTOR_STAMP_SQL, [
-    AUDIT_ACTOR_SETTING,
+export async function stampClientWithActor(
+  client: ActorStampableClient,
+  actor: AuditActor | undefined,
+  settingName: string = DEFAULT_AUDIT_ACTOR_SETTING_NAME,
+): Promise<void> {
+  await queryWithoutCounting(client, AUDIT_ACTOR_STAMP_SQL, [
+    checkedAuditActorSettingName(settingName),
     actor === undefined ? "" : serializeAuditActor(actor),
   ]);
 }
 
 /** The pool's form of the stamp: whoever the source names at checkout time. */
-export async function stampAuditActor(client: StampableClient, actorSource: AuditActorSource): Promise<void> {
-  await stampClientWithActor(client, actorSource());
+export async function stampAuditActor(
+  client: StampableClient,
+  actorSource: AuditActorSource,
+  settingName?: string,
+): Promise<void> {
+  await stampClientWithActor(client, actorSource(), settingName);
 }
 
 /**
@@ -104,16 +114,16 @@ export async function stampAuditActor(client: StampableClient, actorSource: Audi
 export async function checkOutStampedClient<TClient extends StampableClient>(
   checkOut: () => Promise<TClient>,
   actorSource: AuditActorSource,
+  settingName?: string,
 ): Promise<TClient> {
   const client = await checkOut();
   try {
-    await stampAuditActor(client, actorSource);
+    await stampAuditActor(client, actorSource, settingName);
   } catch (error) {
     client.release(asError(error));
     throw error;
   }
-  // After the stamp, so the pool's own round trip is never charged to the
-  // request, and once per client, because pg hands the same object out again.
+  // Once per client, because pg hands the same object out again.
   countStatementsOn(client);
   return client;
 }
@@ -135,16 +145,18 @@ type CheckoutCallback = (
  */
 class AttributedPool extends Pool {
   readonly #actorSource: AuditActorSource;
+  readonly #settingName: string;
 
-  constructor(config: PoolConfig, actorSource: AuditActorSource) {
+  constructor(config: PoolConfig, actorSource: AuditActorSource, settingName: string) {
     super(config);
     this.#actorSource = actorSource;
+    this.#settingName = settingName;
   }
 
   override connect(): Promise<PoolClient>;
   override connect(callback: CheckoutCallback): void;
   override connect(callback?: CheckoutCallback): Promise<PoolClient> | void {
-    const checkedOut = checkOutStampedClient(() => super.connect(), this.#actorSource);
+    const checkedOut = checkOutStampedClient(() => super.connect(), this.#actorSource, this.#settingName);
     if (callback === undefined) return checkedOut;
     checkedOut.then(
       (client) => {
@@ -168,9 +180,16 @@ class AttributedPool extends Pool {
  * rather than an existing pool: a subclass cannot adopt another instance's
  * identity, and identity is the point — Drizzle's `instanceof Pool` check and
  * the `$client: Pool` type both need this object to BE a pool.
+ *
+ * `auditActorSettingName` is the session setting the actor is written to. It
+ * must be the one the database's audit trigger reads.
  */
-export function createAttributedPool(config: PoolConfig, actorSource: AuditActorSource): Pool {
-  return new AttributedPool(config, actorSource);
+export function createAttributedPool(
+  config: PoolConfig,
+  actorSource: AuditActorSource,
+  auditActorSettingName: string = DEFAULT_AUDIT_ACTOR_SETTING_NAME,
+): Pool {
+  return new AttributedPool(config, actorSource, checkedAuditActorSettingName(auditActorSettingName));
 }
 
 /** There is no client to release when the checkout itself failed. */

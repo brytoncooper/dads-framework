@@ -1,12 +1,9 @@
-import * as React from "react";
+import type * as React from "react";
 
-import { Input, Label } from "../../../forms/index.js";
-import { useDataTableCopy } from "../../copy/data-table-copy.js";
+import { Calendar } from "../../../elements/calendar.js";
+import { RangeCalendar } from "./range-calendar.js";
 
-/**
- * A start/end pair, either end open. Named to match the shape the upstream
- * kit imported from `react-day-picker`, which this repo does not ship.
- */
+/** A start/end pair, either end open. */
 export type DateRange = {
   from?: Date;
   to?: Date;
@@ -20,121 +17,96 @@ export function dateRange(from: Date | undefined, to: Date | undefined): DateRan
   };
 }
 
-/**
- * Pick one date.
- *
- * A native `<input type="date">` rather than a rendered month grid: the kit's
- * calendar came from `react-day-picker`, which is not a dependency of this
- * workspace. The browser's own picker keeps the popover behaviour, the
- * keyboard story, and the locale formatting without adding a vendor.
- */
-export function DatePicker({
-  selected,
-  onSelect,
-  label,
-  autoFocus,
-  ...props
-}: Omit<React.ComponentProps<typeof Input>, "onSelect" | "type" | "value"> & {
-  selected?: Date;
-  onSelect: (date: Date | undefined) => void;
-  label?: string;
-}) {
-  const t = useDataTableCopy();
-  const inputId = React.useId();
-  const resolvedLabel = label ?? t("dataTable.date.label");
+export type DatePickerProps = {
+  readonly selected?: Date | undefined;
+  readonly onSelect: (date: Date | undefined) => void;
+  /** Names the calendar for assistive technology when `aria-label` does not. */
+  readonly label?: string | undefined;
+  readonly autoFocus?: boolean;
+  readonly className?: string;
+  readonly "aria-label"?: string | undefined;
+};
+
+/** Pick one date directly from an inline month calendar. */
+export function DatePicker({ selected, onSelect, label, "aria-label": ariaLabel, ...props }: DatePickerProps) {
+  const shown = toValidDate(selected);
 
   return (
-    <div className="flex flex-col gap-2 p-3">
-      <Label htmlFor={inputId} className="text-muted-foreground text-xs">
-        {resolvedLabel}
-      </Label>
-      <Input
-        {...props}
-        id={inputId}
-        type="date"
-        autoFocus={autoFocus}
-        value={toDateInputValue(selected)}
-        onChange={(event) => {
-          onSelect(fromDateInputValue(event.target.value));
+    <LabelledCalendar label={ariaLabel ?? label} className={props.className}>
+      <Calendar
+        autoFocus={props.autoFocus ?? false}
+        selected={shown}
+        {...(shown === undefined ? {} : { defaultMonth: shown })}
+        onSelect={onSelect}
+      />
+    </LabelledCalendar>
+  );
+}
+
+export type DateRangePickerProps = {
+  readonly selected?: DateRange | undefined;
+  readonly onSelect: (range: DateRange | undefined) => void;
+  readonly autoFocus?: boolean;
+  readonly className?: string;
+  readonly "aria-label"?: string | undefined;
+};
+
+/** Pick a start and end date directly from an inline month calendar. */
+export function DateRangePicker({ selected, onSelect, "aria-label": ariaLabel, ...props }: DateRangePickerProps) {
+  const from = toValidDate(selected?.from);
+  const to = toValidDate(selected?.to);
+  const defaultMonth = from ?? to;
+
+  return (
+    <LabelledCalendar label={ariaLabel} className={props.className}>
+      <RangeCalendar
+        autoFocus={props.autoFocus ?? false}
+        selected={defaultMonth === undefined ? undefined : { from, to }}
+        {...(defaultMonth === undefined ? {} : { defaultMonth })}
+        onSelect={(range, clicked) => {
+          // The day picker returns undefined for a click on a range with only
+          // an end, which would wipe the filter. Complete the range from the
+          // clicked day and that end instead.
+          if (from === undefined && to !== undefined) {
+            onSelect(completeRangeWithEnd(to, clicked));
+            return;
+          }
+          onSelect(range === undefined ? undefined : dateRange(range.from, range.to));
         }}
       />
-    </div>
+    </LabelledCalendar>
   );
 }
 
-/** Pick a start and an end date, either end optional. */
-export function DateRangePicker({
-  selected,
-  onSelect,
-  fromLabel,
-  toLabel,
-  autoFocus,
-  ...props
-}: Omit<React.ComponentProps<typeof Input>, "onSelect" | "type" | "value"> & {
-  selected?: DateRange;
-  onSelect: (range: DateRange | undefined) => void;
-  fromLabel?: string;
-  toLabel?: string;
+function LabelledCalendar({
+  label,
+  className,
+  children,
+}: {
+  readonly label: string | undefined;
+  readonly className: string | undefined;
+  readonly children: React.ReactNode;
 }) {
-  const t = useDataTableCopy();
-  const fromId = React.useId();
-  const toId = React.useId();
-  const resolvedFromLabel = fromLabel ?? t("dataTable.date.from");
-  const resolvedToLabel = toLabel ?? t("dataTable.date.to");
-
   return (
-    <div className="flex flex-col gap-3 p-3">
-      <div className="flex flex-col gap-2">
-        <Label htmlFor={fromId} className="text-muted-foreground text-xs">
-          {resolvedFromLabel}
-        </Label>
-        <Input
-          {...props}
-          id={fromId}
-          type="date"
-          autoFocus={autoFocus}
-          value={toDateInputValue(selected?.from)}
-          onChange={(event) => {
-            onSelect(dateRange(fromDateInputValue(event.target.value), selected?.to));
-          }}
-        />
-      </div>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor={toId} className="text-muted-foreground text-xs">
-          {resolvedToLabel}
-        </Label>
-        <Input
-          {...props}
-          id={toId}
-          type="date"
-          value={toDateInputValue(selected?.to)}
-          onChange={(event) => {
-            onSelect(dateRange(selected?.from, fromDateInputValue(event.target.value)));
-          }}
-        />
-      </div>
+    <div role={label === undefined ? undefined : "group"} aria-label={label} className={className}>
+      {children}
     </div>
   );
 }
 
-/** `<input type="date">` speaks `YYYY-MM-DD` in the viewer's own timezone. */
-function toDateInputValue(date: Date | undefined): string {
-  if (!date || Number.isNaN(date.getTime())) return "";
-
-  const year = date.getFullYear().toString().padStart(4, "0");
-  const month = (date.getMonth() + 1).toString().padStart(2, "0");
-  const day = date.getDate().toString().padStart(2, "0");
-  return `${year}-${month}-${day}`;
+/** The day picker throws on an invalid `Date`, so one reads as nothing picked. */
+function toValidDate(date: Date | undefined): Date | undefined {
+  return date !== undefined && !Number.isNaN(date.getTime()) ? date : undefined;
 }
 
-function fromDateInputValue(value: string): Date | undefined {
-  if (value === "") return undefined;
+function startOfLocalDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
 
-  const [year, month, day] = value.split("-").map(Number);
-  if (year === undefined || month === undefined || day === undefined) {
-    return undefined;
-  }
-
-  const date = new Date(year, month - 1, day);
-  return Number.isNaN(date.getTime()) ? undefined : date;
+function completeRangeWithEnd(to: Date, clicked: Date): DateRange {
+  const clickedDay = startOfLocalDay(clicked);
+  const toDay = startOfLocalDay(to);
+  if (clickedDay < toDay) return { from: clicked, to };
+  if (clickedDay > toDay) return { from: to, to: clicked };
+  return { from: to, to };
 }

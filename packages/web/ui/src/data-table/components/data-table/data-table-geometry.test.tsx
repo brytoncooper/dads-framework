@@ -29,12 +29,12 @@ beforeAll(installResizeObserver);
 afterEach(cleanup);
 
 describe("DataTable compact responsive geometry", () => {
-  it("stacks and wraps toolbar controls while keeping every control 32 pixels", () => {
+  it("stacks the toolbar and keeps its row on one line while every control stays 32 pixels", () => {
     render(<ExampleTable initialState={FILTERED_STATE} withToolbar />);
 
     const toolbar = screen.getByRole("toolbar");
     expect(toolbar.className).toContain("flex-col");
-    expect(toolbar.querySelector('[data-slot="data-table-toolbar-row"]')?.className).toContain("flex-wrap");
+    expect(toolbar.querySelector('[data-slot="data-table-toolbar-row"]')?.className).toContain("flex-nowrap");
     expect(toolbar.className).toContain("[&_[data-slot=button]]:h-8");
     expect(toolbar.className).toContain("[&_[data-slot=button][data-variant=outline]]:border-input");
 
@@ -97,16 +97,16 @@ describe("DataTable compact responsive geometry", () => {
     expect(actionWidths).toEqual([expect.stringContaining("w-44"), expect.stringContaining("w-32")]);
   });
 
-  it("places trailing content in the columns region before the Columns menu", () => {
+  it("places trailing content in the columns region before the Settings menu", () => {
     render(<ExampleTable withToolbar trailing={<Button variant="outline">Trailing Pill</Button>} />);
 
     const columnsRegion = screen.getByRole("toolbar").querySelector('[data-slot="data-table-toolbar-columns"]');
     const trailingPill = screen.getByRole("button", { name: "Trailing Pill" });
-    const columnsMenu = screen.getByRole("button", { name: "Columns" });
+    const settingsMenu = screen.getByRole("button", { name: "Settings" });
 
     expect(columnsRegion?.contains(trailingPill)).toBe(true);
-    expect(columnsRegion?.contains(columnsMenu)).toBe(true);
-    expect(trailingPill.compareDocumentPosition(columnsMenu) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(columnsRegion?.contains(settingsMenu)).toBe(true);
+    expect(trailingPill.compareDocumentPosition(settingsMenu) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("shows a chip for a caller-rendered filter group without adding a pill for it", () => {
@@ -233,7 +233,8 @@ describe("DataTable compact responsive geometry", () => {
 
     render(<EmptyPaginationExample />);
 
-    expect(screen.getByText("Page 1 of 1")).toBeDefined();
+    expect(screen.getByRole<HTMLInputElement>("spinbutton", { name: "Page" }).value).toBe("1");
+    expect(screen.getByText("of 1")).toBeDefined();
     expect(screen.getByRole("button", { name: "Go to Previous Page" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Go to Next Page" }).hasAttribute("disabled")).toBe(true);
   });

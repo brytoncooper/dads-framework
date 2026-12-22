@@ -42,6 +42,9 @@ export type {
 } from "./lib/request-pipeline/enforce-access.js";
 export { envelope } from "./lib/request-pipeline/envelope.js";
 export type { DataEnvelope } from "./lib/request-pipeline/envelope.js";
+export type { ResolvedCaller, SubjectImpersonation } from "./lib/request-pipeline/resolved-caller.js";
+export { IMPERSONATION_REFUSED } from "./lib/request-pipeline/while-impersonating.js";
+export { type Audience, type AudienceRequirement, isInAudience } from "./lib/audience.js";
 export { installErrorHandling } from "./lib/request-pipeline/error-handler.js";
 export { RequestLogSink } from "./lib/request-log/request-log-sink.js";
 export { buildRequestRecord } from "./lib/request-log/request-record.js";
@@ -102,6 +105,7 @@ export {
   type RateLimitCapability,
   type RouteCapabilities,
   type SiteServing,
+  type WhileImpersonating,
 } from "./lib/route/capabilities.js";
 export { createRateLimiter, type RateLimiter, type RateVerdict } from "./lib/request-pipeline/rate-limit.js";
 export { contentTypeSentWithBytes } from "./lib/request-pipeline/raw-route-byte-body.js";
@@ -149,6 +153,7 @@ export {
   type RouteDefinition,
   type RouteHandlerContext,
   type RouteLogger,
+  type RouteRequestHeaders,
   type RouteResult,
   type SchemaOutput,
 } from "./lib/route/route-definition.js";

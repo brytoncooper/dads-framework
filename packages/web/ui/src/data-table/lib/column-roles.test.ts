@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   defaultColumnPinning,
+  mergeReaderVisibility,
   pickReaderVisibility,
   readColumnDefId,
   readHideableColumnIds,
@@ -37,8 +38,20 @@ describe("column roles", () => {
   });
 
   it("never lets the reader hide the identifying, selection, or actions columns", () => {
-    const hideable = readHideableColumnIds(withColumnRoles(COLUMNS));
+    const roles = withColumnRoles(COLUMNS);
+    const hideable = readHideableColumnIds(roles);
     expect([...hideable]).toEqual(["status"]);
+    expect(roles[0]?.size).toBe(40);
+    expect(roles[0]?.meta?.width).toBe("fit");
+    expect(roles[4]?.size).toBe(48);
+    expect(roles[4]?.meta?.width).toBe("fit");
+    expect(roles[1]?.meta?.width).toBeUndefined();
+  });
+
+  it("keeps an explicit size or width on actions columns instead of overriding to fit", () => {
+    const sized = withColumnRoles([{ accessorKey: "name" }, { id: "actions", size: 120 }]);
+    expect(sized[1]?.size).toBe(120);
+    expect(sized[1]?.meta?.width).toBeUndefined();
   });
 
   it("pins selection and the identifying column left and actions right", () => {
@@ -58,6 +71,16 @@ describe("column roles", () => {
 
   it("remembers only the columns the reader controls", () => {
     expect(pickReaderVisibility({ status: false, amount: false }, new Set(["status"]))).toEqual({ status: false });
+  });
+
+  it("keeps stored visibility of columns this view lacks and takes this view's own", () => {
+    expect(
+      mergeReaderVisibility({
+        stored: { status: false, railcar: false },
+        current: { status: true, amount: false },
+        hideableIds: new Set(["status"]),
+      }),
+    ).toEqual({ railcar: false, status: true });
   });
 
   it("shows every hideable column again without touching the rest", () => {

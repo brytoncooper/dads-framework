@@ -2,16 +2,17 @@ import type { ScopePlan } from "@dads-framework/access/scopes";
 import {
   evaluateRouteAccess,
   type AuthMethod,
-  type ResolvedSubject,
   type RouteAccessInput,
   type RouteAccessVerdict,
   type ScopeAnswer,
   type SubjectRef,
 } from "@dads-framework/access/runtime";
+import type { Audience } from "../audience.js";
 import { HttpWiringError } from "../http-errors.js";
 import type { ResourceIdSource, RouteAccess } from "../route/access.js";
 import { enforceScope } from "./enforce-scope.js";
 import { isTechnicalContextAbsent, resolveResourceId } from "./logic/read-request-source.js";
+import type { ResolvedCaller, SubjectImpersonation } from "./resolved-caller.js";
 
 /**
  * The two ports access enforcement needs — structurally satisfied by the
@@ -31,11 +32,12 @@ type SubjectRequest = {
 export type SubjectResolver = {
   resolve(request: SubjectRequest): Promise<SubjectRef | null>;
   /**
-   * The same resolution, plus which credential answered. Optional on purpose:
-   * a resolver that cannot say enforces exactly as before and simply reports
-   * no method.
+   * The same resolution, plus which credential answered, whether a staff
+   * member is signed in as the caller, and which audiences the caller is in.
+   * Optional on purpose: a resolver that cannot say enforces exactly as before
+   * and simply reports none of them.
    */
-  resolveWithMethod?(request: SubjectRequest): Promise<ResolvedSubject | null>;
+  resolveWithMethod?(request: SubjectRequest): Promise<ResolvedCaller | null>;
 };
 
 export type PermissionChecker = {
@@ -141,6 +143,10 @@ export type AccessDecision =
       readonly authMethod?: AuthMethod;
       /** When the caller last signed in again on their session, when the resolver read one stamped so. */
       readonly sessionReauthenticatedAt?: Date;
+      /** The staff member signed in as `authenticatedSubject`, when the resolver says one is. */
+      readonly impersonation?: SubjectImpersonation;
+      /** The audiences the resolver placed the caller in. */
+      readonly audiences?: readonly Audience[];
     }
   /** Nobody proved who they are, so there is no one to name. */
   | { readonly outcome: "unauthenticated" }
@@ -155,6 +161,8 @@ export type AccessDecision =
       readonly subject: SubjectRef | null;
       /** Login identity the credential proved. */
       readonly authenticatedSubject: SubjectRef | null;
+      /** The staff member signed in as `authenticatedSubject`, so a refusal names them too. */
+      readonly impersonation?: SubjectImpersonation;
     };
 
 type AllowDecision = Extract<AccessDecision, { outcome: "allow" }>;
@@ -166,11 +174,16 @@ function allow(decision: Omit<AllowDecision, "outcome">): AllowDecision {
 }
 
 /** One construction site for refusals, so no path can drop who was refused. */
-function notFound(subject: SubjectRef | null, authenticatedSubject: SubjectRef | null): NotFoundDecision {
+function notFound(
+  subject: SubjectRef | null,
+  authenticatedSubject: SubjectRef | null,
+  impersonation: SubjectImpersonation | undefined,
+): NotFoundDecision {
   return {
     outcome: "not-found",
     subject,
     authenticatedSubject,
+    ...(impersonation === undefined ? {} : { impersonation }),
   };
 }
 
@@ -179,12 +192,16 @@ function notFound(subject: SubjectRef | null, authenticatedSubject: SubjectRef |
  * present only when the resolver stated it; an absent fact is left out, never
  * written as `undefined`.
  */
-function callerFacts(caller: AuthenticatedCaller): Pick<AllowDecision, "authMethod" | "sessionReauthenticatedAt"> {
+function callerFacts(
+  caller: AuthenticatedCaller,
+): Pick<AllowDecision, "authMethod" | "sessionReauthenticatedAt" | "impersonation" | "audiences"> {
   return {
     ...(caller.authMethod === undefined ? {} : { authMethod: caller.authMethod }),
     ...(caller.sessionReauthenticatedAt === undefined
       ? {}
       : { sessionReauthenticatedAt: caller.sessionReauthenticatedAt }),
+    ...(caller.impersonation === undefined ? {} : { impersonation: caller.impersonation }),
+    ...(caller.audiences === undefined ? {} : { audiences: caller.audiences }),
   };
 }
 
@@ -206,6 +223,8 @@ type AuthenticatedCaller = {
   readonly authMethod: AuthMethod | undefined;
   /** When the caller last signed in again on their session, when the resolver read one stamped so. */
   readonly sessionReauthenticatedAt: Date | undefined;
+  readonly impersonation: SubjectImpersonation | undefined;
+  readonly audiences: readonly Audience[] | undefined;
 };
 
 /**
@@ -225,6 +244,8 @@ async function resolveAuthenticatedCaller(
           subject: reported.subject,
           authMethod: reported.method,
           sessionReauthenticatedAt: reported.sessionReauthenticatedAt,
+          impersonation: reported.impersonation,
+          audiences: reported.audiences,
         };
   }
   const subject = await ports.subjects.resolve(request);
@@ -234,6 +255,8 @@ async function resolveAuthenticatedCaller(
         subject,
         authMethod: undefined,
         sessionReauthenticatedAt: undefined,
+        impersonation: undefined,
+        audiences: undefined,
       };
 }
 
@@ -291,11 +314,11 @@ async function resolveBusinessActor(
   }
   const requestedContext = resolveResourceId(source, request);
   if (requestedContext === undefined) {
-    return notFound(null, authenticatedSubject);
+    return notFound(null, authenticatedSubject, caller.impersonation);
   }
   const authorizationContext = await ports.authorizationContexts.execute(authenticatedSubject, requestedContext);
   if (authorizationContext === null) {
-    return notFound(null, authenticatedSubject);
+    return notFound(null, authenticatedSubject, caller.impersonation);
   }
   return allow({
     subject: authorizationContext.subject,
@@ -319,7 +342,7 @@ function retainAuthenticatedSubject(
     input === undefined &&
     request.headers[inputSource.name.toLowerCase()] !== undefined
   )
-    return notFound(caller.subject, caller.subject);
+    return notFound(caller.subject, caller.subject, caller.impersonation);
   return allow({
     subject: caller.subject,
     authenticatedSubject: caller.subject,
@@ -374,10 +397,10 @@ function toDecision(
     case "unauthenticated":
       return { outcome: "unauthenticated" };
     case "not-found":
-      return notFound(subjects.subject, subjects.authenticatedSubject);
+      return notFound(subjects.subject, subjects.authenticatedSubject, subjects.impersonation);
     case "check":
       // Impossible: settleCheck resolved it above; fail closed regardless.
-      return notFound(subjects.subject, subjects.authenticatedSubject);
+      return notFound(subjects.subject, subjects.authenticatedSubject, subjects.impersonation);
   }
 }
 

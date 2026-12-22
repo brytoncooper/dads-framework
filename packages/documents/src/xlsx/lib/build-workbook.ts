@@ -4,18 +4,25 @@ import type { Workbook, Worksheet } from "exceljs";
 
 import { createWorkbook } from "./create-workbook.js";
 
-import { WORKBOOK_METADATA_SHEET_NAME } from "./workbook-spec.js";
+import { metadataSheetNameToWrite, writeMetadataSheet, type WorkbookWriteOptions } from "./workbook-metadata-sheet.js";
 import type {
   WorkbookColumn,
   WorkbookInstructionSheetSpec,
   WorkbookSpec,
   WorkbookTableSheetSpec,
 } from "./workbook-spec.js";
+import { writeGridSheet } from "./write-grid-sheet.js";
 
 const DEFAULT_COLUMN_WIDTH_CHARS = 24;
 const LOOKUPS_SHEET_NAME = "Lookups";
 /** Existing templates cover rows 2..1000 unless a sheet asks for another cap. */
 const DEFAULT_TEMPLATE_ROW_COUNT = 999;
+const DEFAULT_NUMBER_FORMATS = {
+  date: "yyyy-mm-dd",
+  time: "h:mm AM/PM",
+  number: undefined,
+  text: "@",
+} as const satisfies Record<NonNullable<WorkbookColumn["cellKind"]>, string | undefined>;
 
 /**
  * Build a .xlsx workbook from the spec: visible sheets with a bold, frozen
@@ -23,13 +30,18 @@ const DEFAULT_TEMPLATE_ROW_COUNT = 999;
  * `Lookups` sheet. Dropdowns always reference a lookup range — never an
  * inline joined list, which Excel caps at 255 characters.
  */
-export async function buildWorkbook(spec: WorkbookSpec): Promise<ArrayBuffer> {
+export async function buildWorkbook(spec: WorkbookSpec, options: WorkbookWriteOptions = {}): Promise<ArrayBuffer> {
+  const metadataSheetName = metadataSheetNameToWrite(options);
   const workbook = await createWorkbook();
   let nextLookupColumn = 1;
 
   for (const sheet of spec.sheets) {
     if (sheet.kind === "instructions") {
       writeInstructionSheet(workbook.addWorksheet(sheet.sheetName), sheet);
+      continue;
+    }
+    if (sheet.kind === "grid") {
+      writeGridSheet(workbook, sheet);
       continue;
     }
 
@@ -51,7 +63,7 @@ export async function buildWorkbook(spec: WorkbookSpec): Promise<ArrayBuffer> {
   }
 
   if (spec.metadata !== undefined) {
-    writeMetadataSheet(workbook, spec.metadata);
+    writeMetadataSheet(workbook, metadataSheetName, spec.metadata);
   }
 
   return toArrayBuffer(await workbook.xlsx.writeBuffer());
@@ -116,32 +128,33 @@ function writeExampleRows(dataSheet: Worksheet, spec: WorkbookTableSheetSpec): v
 }
 
 function exampleCellValue(column: WorkbookColumn, value: string): string | number | Date {
-  if (column.cellKind === "date") return isoDate(value) ?? value;
-  if (column.cellKind === "time") {
+  const cellKind = resolvedCellKind(column);
+  if (cellKind === "date") return isoDate(value) ?? value;
+  if (cellKind === "time") {
     const match = /^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/.exec(value);
     if (match === null) return value;
     return (Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) / 86400;
   }
-  if (column.cellKind === "number") {
+  if (cellKind === "number") {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : value;
   }
   return value;
 }
 
+/** A number format only shows on a number, so naming one makes an unmarked column numeric. */
+function resolvedCellKind(column: WorkbookColumn): WorkbookColumn["cellKind"] {
+  return column.cellKind ?? (column.numberFormat === undefined ? undefined : "number");
+}
+
 function applyColumnFormats(dataSheet: Worksheet, columns: readonly WorkbookColumn[], lastValidatedRow: number): void {
   columns.forEach((column, index) => {
     const columnNumber = index + 1;
-    if (column.cellKind === "text") {
-      dataSheet.getColumn(columnNumber).numFmt = "@";
-      return;
-    }
-    if (column.cellKind === "time") {
-      dataSheet.getColumn(columnNumber).numFmt = "h:mm AM/PM";
-      return;
-    }
-    if (column.cellKind !== "date") return;
-    dataSheet.getColumn(columnNumber).numFmt = "yyyy-mm-dd";
+    const cellKind = resolvedCellKind(column);
+    if (cellKind === undefined) return;
+    const numberFormat = column.numberFormat ?? DEFAULT_NUMBER_FORMATS[cellKind];
+    if (numberFormat !== undefined) dataSheet.getColumn(columnNumber).numFmt = numberFormat;
+    if (cellKind !== "date") return;
     for (let rowNumber = 2; rowNumber <= lastValidatedRow; rowNumber += 1) {
       dataSheet.getCell(rowNumber, columnNumber).dataValidation = {
         type: "date",
@@ -227,21 +240,5 @@ function applyListValidation(
       showErrorMessage: true,
       formulae: [lookupRange],
     };
-  }
-}
-
-function writeMetadataSheet(workbook: Workbook, metadata: NonNullable<WorkbookSpec["metadata"]>): void {
-  const sheet = workbook.addWorksheet(WORKBOOK_METADATA_SHEET_NAME, {
-    state: "veryHidden",
-  });
-  const entries = [
-    ["formatId", metadata.formatId],
-    ["formatVersion", String(metadata.formatVersion)],
-    ...Object.entries(metadata.values ?? {}),
-  ];
-  for (const [index, entry] of entries.entries()) {
-    const rowNumber = index + 1;
-    sheet.getCell(rowNumber, 1).value = entry[0];
-    sheet.getCell(rowNumber, 2).value = entry[1];
   }
 }

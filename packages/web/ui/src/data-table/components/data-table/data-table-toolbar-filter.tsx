@@ -101,6 +101,7 @@ function DataTableOptionsFilter<TData>({ column, title }: DataTableToolbarFilter
       options={columnMeta?.options ?? []}
       multiple={columnMeta?.variant === "multiSelect"}
       canClear={columnMeta?.canClearFilter !== false}
+      emptyChoice={columnMeta?.emptyChoice}
     />
   );
 }

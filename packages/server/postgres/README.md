@@ -27,6 +27,83 @@ For several isolated databases on one fixture server, call
 database. Stop each database when its case ends and stop the fixture server
 after the suite.
 
+## Pool limits
+
+`createPostgresConnection` bounds every query session, and `providePostgresDatabase` passes the same options through.
+
+| Option                              | Default                         | What it bounds                                             |
+| ----------------------------------- | ------------------------------- | ---------------------------------------------------------- |
+| `maxConnections`                    | 10                              | Connections open at once                                   |
+| `connectionTimeoutMillis`           | 10 000 ms                       | The wait for a free or new connection                      |
+| `statementTimeoutMs`                | 25 000 ms                       | One statement, cancelled by Postgres                       |
+| `idleInTransactionSessionTimeoutMs` | 60 000 ms                       | An idle open transaction, whose connection Postgres closes |
+| `enableNestedCheckoutGuard`         | on unless `NODE_ENV=production` | A second checkout inside a transaction                     |
+
+- Pass a larger `statementTimeoutMs` to a worker that runs long statements. `0` waits forever for a connection, and for the two session timeouts sends nothing, which leaves the server's own setting.
+- The session timeouts are startup parameters. A connection pooler that refuses unknown ones needs both set to `0`.
+- `?statement_timeout=` in the connection string beats the option, and a timeout named in `sessionSettings` beats the default. A timeout inside the connection string's `options` beats neither.
+- `createAttributedPool` takes native pg configuration and adds no timeout.
+
+With the guard on, a query on the outer handle or pool inside `drizzle.transaction()` fails with `NestedQueryPoolCheckoutError`. The same code deadlocks once every connection belongs to a transaction waiting for a second one. Pass `tx` down, or call `tx.transaction()` for a savepoint. The guard does not see a client held through a bare `pool.connect()`; there the connection timeout ends the wait.
+
+## Advisory locks
+
+`createPostgresLockPool(options, log)` opens a separate pool for session advisory locks, so lock holders never use up the connections their own work needs. It holds 10 connections and waits 5 000 ms for one unless `maxConnections` or `connectionTimeoutMillis` says otherwise. It sends no session timeout, because a lock session waits and sits idle by design. Close it when the application stops.
+
+```ts
+import { createPostgresLockPool } from "@dads-framework/postgres";
+
+const locks = createPostgresLockPool({ connectionString, maxConnections: 4 }, console);
+const session = await locks.pool.connect();
+try {
+  await session.query("SELECT pg_advisory_lock($1)", [lockKey]);
+  await rebuildReport();
+} finally {
+  session.release(true); // Closing the session drops its locks, even after a failed query.
+}
+```
+
+Type a parameter as `LockPool` to refuse a query pool there. A test fake satisfies it by declaring `[LOCK_POOL_BRAND]: true`.
+
+## Audit actor setting
+
+With `auditActorSource`, every checkout writes the current actor to a session setting that the audit trigger reads. The name defaults to `DEFAULT_AUDIT_ACTOR_SETTING_NAME`, `dads.audit_actor`. Pass `auditActorSettingName` when the database's trigger reads another one:
+
+```ts
+createPostgresConnection(
+  { schema, connectionString, auditActorSource: currentAuditActor, auditActorSettingName: "acme.audit_actor" },
+  console,
+);
+```
+
+The name must be two lowercase identifiers joined by a dot; any other throws. `createAttributedPool` and `stampClientWithActor` take it as their last argument, and `createTestPool` and `startTestPostgres` as an option. The triggers `@dads-framework/audit` installs read `dads.audit_actor`, and they refuse writes from a pool that stamps another name.
+
+The value is the JSON `serializeAuditActor` produces. It includes `onBehalfOfUserId`, `supportSessionId`, and `impersonationId` when the actor has them, and omits each one it lacks.
+
+## Column filters
+
+`compileFilters(clauses, joinOperator, columnMap)` turns the clauses a `filterSpec` parsed into one Drizzle predicate, or `undefined` when there are none.
+
+```ts
+import { compileColumnClause, compileFilters } from "@dads-framework/postgres";
+import { and, eq, sql } from "drizzle-orm";
+
+const filters = compileFilters(orderFilters.parse(query.filters), query.joinOperator, {
+  status: orders.status,
+  quantity: orders.quantity,
+  name: (clause) => compileColumnClause(sql`coalesce(${orders.name}, 'Untitled')`, clause),
+});
+const rows = await db
+  .select()
+  .from(orders)
+  .where(and(eq(orders.tenantId, tenantId), filters));
+```
+
+- Always combine the result with the authorization predicate through `and`. An `or` join is parenthesized, so it cannot widen past it.
+- The map needs an entry for every field of the spec: a column, or a function from the clause to a predicate. A clause whose field is not mapped throws.
+- Values are bound parameters. `iLike` and `notILike` mean contains and does not contain, and `%`, `_`, and `\` in the value match literally. `escapeLikePattern` does the same for a pattern you write yourself.
+- A `NULL` matches `isEmpty` and `notILike`, and no other operator. `matchesFilters` in `@dads-framework/core/contract` does not match a missing value with `notILike`. Empty text counts as empty for a text field.
+
 ## Versioned updates
 
 Call `updateAtRowVersion(tx, table, input)` in the transaction that owns a save. The caller scopes `input.where` to one row. The helper advances the integer revision and returns an empty result when the predicate or expected revision did not match. See the [versioned update guide](../../../docs/architecture/stale-save.md).

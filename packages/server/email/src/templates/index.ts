@@ -10,6 +10,7 @@ export {
   EMAIL_TEMPLATE_NAME_PATTERN,
   type AnyEmailTemplateDefinition,
   type EmailTemplateDefinition,
+  type EmailTemplateLayout,
 } from "./lib/email-template.js";
 export {
   createEmailTemplateRenderer,
@@ -25,7 +26,10 @@ export {
 export { componentShowcaseEmailTemplate } from "./lib/component-showcase.email-template.js";
 export type { EmailBranding, EmailLogo } from "./lib/email-branding.js";
 export { emailTheme, type EmailTheme } from "./lib/email-theme.js";
-export { EmailLayout, type EmailLayoutProps } from "./lib/components/email-layout.js";
+export { mergeEmailTheme, type EmailThemeOverrides } from "./lib/email-theme-overrides.js";
+export { EmailThemeProvider, useEmailTheme, type EmailThemeProviderProps } from "./lib/email-theme-context.js";
+export type { EmailTemplateRenderOptions } from "./lib/email-render-options.js";
+export { EmailLayout, type EmailLayoutComponent, type EmailLayoutProps } from "./lib/components/email-layout.js";
 export { EmailButton, type EmailButtonProps } from "./lib/components/email-button.js";
 export { EmailDataTable, type EmailDataFact, type EmailDataTableProps } from "./lib/components/email-data-table.js";
 export { EmailBadge, type EmailBadgeProps, type EmailBadgeTone } from "./lib/components/email-badge.js";
@@ -33,4 +37,4 @@ export { EmailCode, type EmailCodeProps } from "./lib/components/email-code.js";
 export { EmailHeading, type EmailHeadingProps } from "./lib/components/email-heading.js";
 export { EmailLink, type EmailLinkProps } from "./lib/components/email-link.js";
 export { EmailFinePrint, EmailText, type EmailTextProps } from "./lib/components/email-text.js";
-export type { EmailDocumentRenderer } from "./lib/email-document-renderer.js";
+export { createReactEmailDocumentRenderer, type EmailDocumentRenderer } from "./lib/email-document-renderer.js";

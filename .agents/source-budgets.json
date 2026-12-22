@@ -1898,7 +1898,7 @@
         "reason": "Compiled negative assertions in the current package contract (recorded 2026-11-20)"
       },
       "packages/core": {
-        "floor": 16,
+        "floor": 22,
         "reason": "preserves contract and core negative type assertions under consolidated packages/core (recorded 2026-11-22)"
       },
       "packages/server/http": {

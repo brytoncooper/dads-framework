@@ -79,6 +79,21 @@ describe("withReason", () => {
     expect(seen).toEqual({ ...actor, reason: "void requested by customer" });
   });
 
+  it("keeps the impersonation the surrounding actor carries", async () => {
+    const actor: AuditActor = {
+      kind: "staff",
+      id: "staff-1",
+      requestId: REQUEST_ID,
+      supportSessionId: "support-1",
+      onBehalfOfUserId: "user-1",
+      impersonationId: "impersonation-1",
+    };
+
+    const seen = await runWithAuditActor(actor, () => withReason("asked by phone", () => currentAuditActor()));
+
+    expect(seen).toEqual({ ...actor, reason: "asked by phone" });
+  });
+
   it("leaves the surrounding context unannotated", async () => {
     const actor = userActor("user-1", REQUEST_ID);
 

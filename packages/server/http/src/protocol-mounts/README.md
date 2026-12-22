@@ -23,6 +23,25 @@ prefix literal so the host can inspect the mount. Use the `methods` option for
 protocols that need additional verbs. Explicit method lists also control whether
 HEAD is forwarded.
 
+## Who may use the MCP endpoint
+
+`resolveBearer` may report two facts about the token beyond its user and
+scopes. Tools read both on their caller.
+
+- `clientRedirectUris` lists the redirect URIs the OAuth client registered.
+  Pass `clientRedirectUris` to `createMcpEndpoint` to serve only clients whose
+  every registered URI is on that list. URIs are compared exactly. A client
+  with an unlisted URI, or a grant that reports none, gets 403. Without the
+  option, every client the resolver accepts is served.
+- `audiences` lists the audiences the user is in. A tool set with an
+  `audience` is neither listed nor callable for anyone outside it.
+
+An `isToolSetOn` you supply replaces the audience check. Call `isInAudience`
+from the main package inside it to keep both.
+
+To serve the same tool sets to a local client without HTTP, use
+[`@dads-framework/http/mcp-stdio`](../../README.md#mcp-tools-over-stdio).
+
 ## Why this is its own project, nested inside the kit it belongs to
 
 The separate export lets application route code use the HTTP contract without

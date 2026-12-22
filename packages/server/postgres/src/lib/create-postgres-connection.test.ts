@@ -1,7 +1,8 @@
 /**
  * createPostgresConnection close() ends the pool and is safe to call twice;
  * session settings become the pool's startup options, and anything but a
- * plain word is refused.
+ * plain word is refused; every pool is bounded by timeouts unless told
+ * otherwise, and guards nested checkouts outside production.
  */
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { pgTable, text } from "drizzle-orm/pg-core";
@@ -9,7 +10,7 @@ import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import type { DrizzleHandle } from "../drizzle.js";
 import type { DrizzleHandle as RootHandle } from "../index.js";
-import { createPostgresConnection } from "./create-postgres-connection.js";
+import { createPostgresConnection, type CreatePostgresConnectionOptions } from "./create-postgres-connection.js";
 
 describe("createPostgresConnection", () => {
   it("preserves the query type and infers a configured schema", async () => {
@@ -103,4 +104,91 @@ describe("createPostgresConnection", () => {
       );
     }
   });
+
+  it("bounds connecting, statements, and idle transactions unless told otherwise", async () => {
+    const connection = open({});
+
+    expect(connection.pool.options).toMatchObject({
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 25_000,
+      idle_in_transaction_session_timeout: 60_000,
+    });
+    await connection.close();
+  });
+
+  it("takes each timeout from its option, attributed or not, and leaves session settings alone", async () => {
+    const timeouts = {
+      connectionTimeoutMillis: 1_000,
+      statementTimeoutMs: 300_000,
+      idleInTransactionSessionTimeoutMs: 5_000,
+      sessionSettings: { "app.one": "on" },
+    };
+    const connections = [open(timeouts), open({ ...timeouts, auditActorSource: () => undefined })];
+
+    for (const { pool } of connections) {
+      expect(pool.options).toMatchObject({
+        connectionTimeoutMillis: 1_000,
+        statement_timeout: 300_000,
+        idle_in_transaction_session_timeout: 5_000,
+        options: "-c app.one=on",
+      });
+    }
+    await Promise.all(connections.map(({ close }) => close()));
+  });
+
+  it("sends no timeout for zero", async () => {
+    const connection = open({
+      connectionTimeoutMillis: 0,
+      statementTimeoutMs: 0,
+      idleInTransactionSessionTimeoutMs: 0,
+    });
+
+    expect(connection.pool.options.connectionTimeoutMillis).toBe(0);
+    expect(connection.pool.options).not.toHaveProperty("statement_timeout");
+    expect(connection.pool.options).not.toHaveProperty("idle_in_transaction_session_timeout");
+    await connection.close();
+  });
+
+  it("does not let a default beat a timeout the session settings name", async () => {
+    const connection = open({ sessionSettings: { statement_timeout: "0" } });
+
+    expect(connection.pool.options).not.toHaveProperty("statement_timeout");
+    expect(connection.pool.options.options).toBe("-c statement_timeout=0");
+    expect(connection.pool.options.idle_in_transaction_session_timeout).toBe(60_000);
+    await connection.close();
+  });
+
+  it.each(["connectionTimeoutMillis", "statementTimeoutMs", "idleInTransactionSessionTimeoutMs"] as const)(
+    "refuses a %s that is negative, fractional, or past what a timer holds",
+    (name) => {
+      for (const value of [-1, 1.5, Number.NaN, 2_147_483_648]) {
+        expect(() => open({ [name]: value })).toThrow(name);
+      }
+    },
+  );
+
+  it("refuses an actor setting name Postgres would not take as a custom setting", () => {
+    expect(() => open({ auditActorSource: () => undefined, auditActorSettingName: "audit_actor" })).toThrow(
+      /auditActorSettingName/,
+    );
+  });
+
+  it("guards nested checkouts outside production, and wherever the option says", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const development = [open({}), open({ enableNestedCheckoutGuard: false })];
+    vi.stubEnv("NODE_ENV", "production");
+    const production = [open({}), open({ enableNestedCheckoutGuard: true })];
+    vi.unstubAllEnvs();
+
+    const guarded = [...development, ...production].map(({ pool }) => Object.hasOwn(pool, "connect"));
+    expect(guarded).toEqual([true, false, false, true]);
+    await Promise.all([...development, ...production].map(({ close }) => close()));
+  });
 });
+
+function open(options: Omit<CreatePostgresConnectionOptions, "schema" | "connectionString">) {
+  return createPostgresConnection(
+    { schema: {}, connectionString: "postgres://nobody:nope@127.0.0.1:1/void", ...options },
+    { error: vi.fn() },
+  );
+}

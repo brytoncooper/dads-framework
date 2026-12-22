@@ -15,6 +15,7 @@ import {
   formatInteger,
   formatList,
   formatRelativeTime,
+  formatTimeZoneAbbreviation,
   formatTimeZoneName,
   humanTextIncludes,
   selectOrdinalCategory,
@@ -82,6 +83,13 @@ describe("locale formatting", () => {
 
     expect(formatTimeZoneName("UTC", "en-US", at)).toBeNull();
     expect(formatTimeZoneName("Not/AZone", "en-US", at)).toBeNull();
+  });
+
+  it("abbreviates a time zone per instant, in US wording, with a GMT offset when there is none", () => {
+    expect(formatTimeZoneAbbreviation("America/Los_Angeles", "2026-01-15T20:00:00Z")).toBe("PST");
+    expect(formatTimeZoneAbbreviation("America/Los_Angeles", "2026-07-15T20:00:00Z")).toBe("PDT");
+    expect(formatTimeZoneAbbreviation("Europe/Madrid", "2026-01-15T20:00:00Z")).toBe("GMT+1");
+    expect(formatTimeZoneAbbreviation("Not/AZone", "2026-01-15T20:00:00Z")).toBeNull();
   });
 
   it("selects the reader locale's ordinal form for a position", () => {

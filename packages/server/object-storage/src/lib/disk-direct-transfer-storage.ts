@@ -1,6 +1,6 @@
 import { concatenate, multipartError } from "./multipart-assembly.js";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import {
@@ -11,9 +11,21 @@ import {
   type UploadedPart,
   type WriteOnceUploadRequest,
 } from "./direct-transfer-storage.js";
-import { foldersToSync, fsyncFolder, fsyncFolderIfPresent, readIfPresent, sha256Hex, writeTemp } from "./disk-files.js";
+import {
+  foldersToSync,
+  fsyncFolder,
+  fsyncFolderIfPresent,
+  holdFile,
+  METADATA_SUFFIX,
+  OBJECT_METADATA_FOLDER,
+  OBJECTS_FOLDER,
+  readIfPresent,
+  sha256Hex,
+  writeTemp,
+} from "./disk-files.js";
 import { type DiskObjectStorage, InvalidObjectKey, isValidKey } from "./disk-object-storage.js";
 import type { SignedPartUploadQuery } from "./disk-part-links.js";
+import { KeyQueue } from "./key-queue.js";
 import type { SignedUpload } from "../core.js";
 
 /** One part a browser PUT to a signed part link, as the disk now holds it. */
@@ -32,9 +44,7 @@ type OpenUploadManifest = {
 };
 
 const MULTIPART_FOLDER = "multipart";
-const OBJECT_METADATA_FOLDER = "object-metadata";
 const MANIFEST_FILE = "upload.json";
-const METADATA_SUFFIX = ".json";
 const STORAGE_UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A part's file name is its number; a temp file (`<n>.tmp-…`) never matches. */
 const PART_FILE = /^[1-9][0-9]{0,4}$/;
@@ -50,13 +60,16 @@ const PART_FILE = /^[1-9][0-9]{0,4}$/;
  * the bytes to {@link receivePart}. Completing assembles the parts, in
  * order, through `DiskObjectStorage.put` (temp file, fsync, rename, disk
  * floor), so `DiskObjectStorage.get` reads the object back, and keeps its
- * metadata beside it under `<root>/object-metadata/<key>.json`. Every write
- * is whole or absent and survives a restart: a new instance on the same
- * root sees every open upload and every object.
+ * metadata beside it under `<root>/object-metadata/<key>.json`. A completion
+ * that does not land leaves the metadata as it was. Every write is whole or
+ * absent and survives a restart: a new instance on the same root sees every
+ * open upload and every object.
  */
 export class DiskDirectTransferStorage extends DirectTransferStorage {
   private readonly multipartDirectory: string;
   private readonly metadataDirectory: string;
+  /** Completions and deletes per key, so a rollback never undoes another's metadata. */
+  private readonly changes = new KeyQueue();
 
   constructor(private readonly objects: DiskObjectStorage) {
     super();
@@ -150,10 +163,10 @@ export class DiskDirectTransferStorage extends DirectTransferStorage {
       if (bytes === null || etagOf(bytes) !== listed.etag) throw multipartError("InvalidPart");
       chunks.push(bytes);
     }
-    // The metadata first: an object is never read without the metadata its
-    // upload fixed. A cut between the two leaves only an unread file.
-    await writeWhole(this.metadataPathOf(manifest.key), encodeJson(manifest.metadata));
-    await this.objects.put(manifest.key, concatenate(chunks), manifest.contentType);
+    const body = concatenate(chunks);
+    // Before the metadata, so a full disk is refused with nothing written.
+    await this.objects.ensureRoomFor(body.byteLength);
+    await this.changes.run(manifest.key, () => this.putWithMetadata(manifest, body));
     await this.removeUploadFolder(input.storageUploadId);
   }
 
@@ -188,9 +201,11 @@ export class DiskDirectTransferStorage extends DirectTransferStorage {
     return this.objects.getSignedUrl(input.key, input.expiresInSeconds);
   }
 
-  async deleteObject(key: string): Promise<void> {
-    await this.objects.delete(key);
-    await rm(this.metadataPathOf(key), { force: true });
+  deleteObject(key: string): Promise<void> {
+    return this.changes.run(key, async () => {
+      await this.objects.delete(key);
+      await rm(this.metadataPathOf(key), { force: true });
+    });
   }
 
   /**
@@ -211,6 +226,47 @@ export class DiskDirectTransferStorage extends DirectTransferStorage {
     const stored = await this.objects.get(key);
     if (stored === null) return null;
     return { byteSize: stored.body.byteLength, sha256: sha256Hex(stored.body) };
+  }
+
+  /**
+   * The metadata first: an object is never read without the metadata its
+   * upload fixed. When the object does not land, the metadata goes back to
+   * what it was; a crash in between is cleaned by the stale-file sweep.
+   */
+  private async putWithMetadata(manifest: OpenUploadManifest, body: Uint8Array): Promise<void> {
+    const path = this.metadataPathOf(manifest.key);
+    const priorInode = await this.inodeOf(manifest.key);
+    const previous = await holdFile(path);
+    try {
+      await writeWhole(path, encodeJson(manifest.metadata));
+      await this.objects.put(manifest.key, body, manifest.contentType);
+    } catch (error) {
+      // A folder sync can fail after the renames: the new inode is there then.
+      if (await this.landedNewObject(manifest, body, priorInode)) await previous.release();
+      else await previous.restore().catch(() => undefined);
+      throw error;
+    }
+    await previous.release();
+  }
+
+  private async landedNewObject(
+    manifest: OpenUploadManifest,
+    body: Uint8Array,
+    priorInode: bigint | null,
+  ): Promise<boolean> {
+    const currentInode = await this.inodeOf(manifest.key);
+    if (currentInode === null || currentInode === priorInode) return false;
+    const stored = await this.objects.get(manifest.key).catch(() => null);
+    return stored?.contentType === manifest.contentType && sha256Hex(stored.body) === sha256Hex(body);
+  }
+
+  private async inodeOf(key: string): Promise<bigint | null> {
+    try {
+      const info = await stat(join(this.objects.rootDirectory, OBJECTS_FOLDER, ...key.split("/")), { bigint: true });
+      return info.isFile() ? info.ino : null;
+    } catch {
+      return null;
+    }
   }
 
   /** The upload's manifest when it is open and for this key; null otherwise. */

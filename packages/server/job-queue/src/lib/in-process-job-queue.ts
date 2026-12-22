@@ -2,7 +2,9 @@ import cronParser from "cron-parser";
 
 import { runWithAuditActor } from "@dads-framework/core/audit-actor";
 
+import { reportUnknownDisabledJobs } from "./disabled-jobs.js";
 import { jobRunActor } from "./job-actor.js";
+import { ScheduledRunGuard, type AcquireScheduledRunLock } from "./scheduled-run-lock.js";
 import {
   describeJobs,
   type JobDefinition,
@@ -14,6 +16,13 @@ import {
   type RunningJobSchedule,
 } from "../core/index.js";
 import { JobRegistry } from "../core/provider.js";
+
+export type InProcessJobQueueOptions = {
+  /** Jobs whose schedules are not armed. Enqueuing one by name still runs it. */
+  readonly disabledJobs?: readonly string[] | undefined;
+  /** Taken before each scheduled run. Unset, every tick runs. */
+  readonly acquireScheduledRunLock?: AcquireScheduledRunLock | undefined;
+};
 
 type ScheduledTimer = {
   readonly jobName: string;
@@ -32,11 +41,19 @@ export class InProcessJobQueue implements JobQueue {
   private readonly activeRuns = new Set<Promise<void>>();
   private counts: JobQueueCounts = emptyCounts();
   private started = false;
+  private closed = false;
+  private readonly disabledJobs: ReadonlySet<string>;
+  private readonly guard: ScheduledRunGuard | undefined;
 
   constructor(
     private readonly log: JobLog,
     private readonly queueName = "dads-api",
-  ) {}
+    options: InProcessJobQueueOptions = {},
+  ) {
+    this.disabledJobs = new Set(options.disabledJobs);
+    const acquire = options.acquireScheduledRunLock;
+    this.guard = acquire === undefined ? undefined : new ScheduledRunGuard(log, acquire);
+  }
 
   register(jobs: readonly JobDefinition[]): void {
     if (this.started) {
@@ -51,24 +68,10 @@ export class InProcessJobQueue implements JobQueue {
     }
     this.started = true;
     try {
+      reportUnknownDisabledJobs(this.log, this.disabledJobs, this.registry.list());
       for (const definition of this.registry.list()) {
         for (const schedule of definition.schedules) {
-          const scheduled: ScheduledTimer = {
-            jobName: definition.name,
-            schedule,
-            timer: undefined,
-            nextRunAt: null,
-          };
-          this.timers.set(schedule.id, scheduled);
-          this.scheduleNextRun(scheduled);
-          this.log.info(
-            {
-              event: "job.schedule.registered",
-              jobName: definition.name,
-              scheduleId: schedule.id,
-            },
-            "job schedule registered",
-          );
+          this.armSchedule(definition.name, schedule);
         }
       }
       return Promise.resolve();
@@ -83,11 +86,7 @@ export class InProcessJobQueue implements JobQueue {
   enqueue(jobName: string, payload: unknown): Promise<void> {
     const definition = this.registry.get(jobName);
     this.counts = { ...this.counts, waiting: this.counts.waiting + 1 };
-    const execution = Promise.resolve().then(() => this.runJob(jobName, payload, definition));
-    this.activeRuns.add(execution);
-    void execution.finally(() => {
-      this.activeRuns.delete(execution);
-    });
+    this.trackRun(Promise.resolve().then(() => this.runJob(jobName, payload, definition)));
     return Promise.resolve();
   }
 
@@ -102,7 +101,9 @@ export class InProcessJobQueue implements JobQueue {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     this.cancelTimers();
+    this.guard?.abortWaits();
     await Promise.all([...this.activeRuns]);
   }
 
@@ -135,6 +136,40 @@ export class InProcessJobQueue implements JobQueue {
     }
   }
 
+  private armSchedule(jobName: string, schedule: JobSchedule<unknown>): void {
+    const scheduleId = schedule.id;
+    if (this.disabledJobs.has(jobName)) {
+      this.log.info({ event: "job.schedule.disabled", jobName, scheduleId }, "job schedule disabled");
+      return;
+    }
+    const scheduled: ScheduledTimer = { jobName, schedule, timer: undefined, nextRunAt: null };
+    this.timers.set(scheduleId, scheduled);
+    this.scheduleNextRun(scheduled);
+    this.log.info({ event: "job.schedule.registered", jobName, scheduleId }, "job schedule registered");
+  }
+
+  /** Work `close()` waits for. The promise must not reject. */
+  private trackRun(execution: Promise<void>): void {
+    this.activeRuns.add(execution);
+    void execution.finally(() => {
+      this.activeRuns.delete(execution);
+    });
+  }
+
+  private fireScheduledRun({ jobName, schedule }: ScheduledTimer): void {
+    if (this.guard === undefined) {
+      void this.enqueue(jobName, schedule.payload);
+      return;
+    }
+    const definition = this.registry.get(jobName);
+    this.trackRun(
+      this.guard.runLocked(jobName, schedule.id, () => {
+        this.counts = { ...this.counts, waiting: this.counts.waiting + 1 };
+        return this.runJob(jobName, schedule.payload, definition);
+      }),
+    );
+  }
+
   private cancelTimers(): void {
     for (const scheduled of this.timers.values()) {
       if (scheduled.timer) {
@@ -146,6 +181,9 @@ export class InProcessJobQueue implements JobQueue {
   }
 
   private scheduleNextRun(scheduled: ScheduledTimer): void {
+    if (this.closed) {
+      return;
+    }
     const now = Date.now();
     const next = nextRunMillis(now, scheduled.schedule);
     if (next === undefined) {
@@ -156,7 +194,10 @@ export class InProcessJobQueue implements JobQueue {
       () => {
         scheduled.timer = undefined;
         scheduled.nextRunAt = null;
-        void this.enqueue(scheduled.jobName, scheduled.schedule.payload);
+        if (this.closed) {
+          return;
+        }
+        this.fireScheduledRun(scheduled);
         this.scheduleNextRun(scheduled);
       },
       Math.max(0, next - now),

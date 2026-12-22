@@ -10,7 +10,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { measureWork } from "@dads-framework/core/runtime/request-work";
+import { chargeAuthorizationCheck, measureWork } from "@dads-framework/core/runtime/request-work";
 
 import { countStatementsOn } from "./counting-client.js";
 
@@ -99,6 +99,46 @@ describe("counting statements on a client", () => {
 
     expect(callback).toHaveBeenCalledWith(failure, { rows: [] });
     expect(tally.dbQueryCount).toBe(1);
+  });
+
+  it("charges the request that issued a callback-form query when pg calls back outside any request", async () => {
+    let answer: (() => void) | undefined;
+    const client: TestClient = {
+      query: (...args: readonly unknown[]): unknown => {
+        const callback: unknown = args.at(-1);
+        if (isCallback(callback)) {
+          answer = () => {
+            callback(undefined, { rows: [] });
+          };
+        }
+        return undefined;
+      },
+    };
+    countStatementsOn(client);
+
+    const issued = await measureWork(() => client.query("select 1", [], vi.fn()));
+    const other = await measureWork(() => answer?.());
+
+    expect(issued.tally.dbQueryCount).toBe(1);
+    expect(other.tally.dbQueryCount).toBe(0);
+  });
+
+  it("charges a query issued inside an authorization call to the check alone, in either form", async () => {
+    const promised = resolvingClient();
+    const calledBack = callingBackClient();
+    countStatementsOn(promised);
+    countStatementsOn(calledBack);
+
+    const { tally } = await measureWork(() =>
+      chargeAuthorizationCheck(async () => {
+        await promised.query("select 1");
+        await new Promise((resolve) => {
+          calledBack.query("select 2", [], resolve);
+        });
+      }),
+    );
+
+    expect(tally).toMatchObject({ dbQueryCount: 0, authzCheckCount: 1 });
   });
 
   it("counts a submittable as one statement", async () => {

@@ -59,6 +59,7 @@ export function buildDefinition(config: ErasedRouteConfig): RouteBlueprint {
     const inputs = parseInputs(config, raw);
     const result = await config.handler({
       ...inputs,
+      headers: raw.headers ?? {},
       subject,
       authenticatedSubject,
       requestId: raw.requestId,
@@ -97,6 +98,7 @@ export function buildNoContentDefinition(config: ErasedNoContentConfig): RouteBl
       params: inputs.params,
       query: undefined,
       body: inputs.body,
+      headers: raw.headers ?? {},
       subject,
       authenticatedSubject,
       requestId: raw.requestId,

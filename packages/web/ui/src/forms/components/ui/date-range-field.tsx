@@ -2,18 +2,18 @@ import * as React from "react";
 
 import { cn } from "../../../elements/index.js";
 
+import { Input } from "./input.js";
 import { Label } from "./label.js";
 
 /** Two calendar days, `YYYY-MM-DD`; either may be blank while typing. */
 type DateRange = { readonly start: string; readonly end: string };
 
 type DateRangeFieldProps = {
+  /** The range's name, read to screen readers: "Date Range". */
   readonly label: string;
-  /** Accessible names for the two inputs: "Start date", "End date". */
+  /** The visible label above each day: "Start Date", "End Date". */
   readonly startLabel: string;
   readonly endLabel: string;
-  /** The short word between the two days: "to". */
-  readonly separator: string;
   readonly value: DateRange;
   readonly onChange: (value: DateRange) => void;
   readonly invalid?: boolean;
@@ -24,16 +24,16 @@ type DateRangeFieldProps = {
 };
 
 /**
- * One labeled control holding a start and an end day: two native date
- * inputs inside a single border and focus ring. The end cannot be picked
- * before the start where the browser honours `min`/`max`; the caller still
- * refuses a reversed range typed by hand.
+ * A start day and an end day side by side, each with its own visible
+ * label, so nobody mistakes one for the other. Neither day limits what
+ * the other can pick: a reversed range is allowed here and the caller
+ * explains it through `invalid` and `errorId`, instead of the browser
+ * silently greying out days.
  */
 function DateRangeField({
   label,
   startLabel,
   endLabel,
-  separator,
   value,
   onChange,
   invalid = false,
@@ -41,58 +41,48 @@ function DateRangeField({
   disabled = false,
   className,
 }: DateRangeFieldProps) {
-  const labelId = React.useId();
+  const groupLabelId = React.useId();
   const startId = React.useId();
-  const day =
-    "min-w-0 flex-1 bg-transparent text-base text-foreground outline-none disabled:cursor-not-allowed md:text-sm [&::-webkit-calendar-picker-indicator]:ml-1";
+  const endId = React.useId();
 
   return (
-    <div data-slot="date-range-field" className={cn("flex min-w-0 flex-col gap-2", className)}>
-      <Label id={labelId} htmlFor={startId}>
+    <div
+      role="group"
+      aria-labelledby={groupLabelId}
+      aria-invalid={invalid || undefined}
+      aria-describedby={errorId}
+      data-slot="date-range-field"
+      className={cn("grid min-w-0 grid-cols-2 gap-3", className)}
+    >
+      <span id={groupLabelId} className="sr-only">
         {label}
-      </Label>
-      <div
-        role="group"
-        aria-labelledby={labelId}
-        aria-invalid={invalid || undefined}
-        aria-describedby={errorId}
-        data-disabled={disabled || undefined}
-        className={cn(
-          "flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-card px-3 shadow-xs transition-[color,box-shadow] [@media(pointer:coarse)]:min-h-11 dark:bg-input/30 motion-reduce:transition-none",
-          "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
-          "aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
-          "data-[disabled]:opacity-50",
-        )}
-      >
-        <input
+      </span>
+      <div className="flex min-w-0 flex-col gap-2">
+        <Label htmlFor={startId}>{startLabel}</Label>
+        <Input
           id={startId}
           type="date"
-          aria-label={startLabel}
           aria-invalid={invalid || undefined}
           aria-describedby={errorId}
           disabled={disabled}
           value={value.start}
-          max={value.end === "" ? undefined : value.end}
           onChange={(event) => {
             onChange({ ...value, start: event.target.value });
           }}
-          className={cn(day, "max-sm:[&::-webkit-calendar-picker-indicator]:hidden")}
         />
-        <span aria-hidden="true" className="shrink-0 text-sm text-foreground">
-          {separator}
-        </span>
-        <input
+      </div>
+      <div className="flex min-w-0 flex-col gap-2">
+        <Label htmlFor={endId}>{endLabel}</Label>
+        <Input
+          id={endId}
           type="date"
-          aria-label={endLabel}
           aria-invalid={invalid || undefined}
           aria-describedby={errorId}
           disabled={disabled}
           value={value.end}
-          min={value.start === "" ? undefined : value.start}
           onChange={(event) => {
             onChange({ ...value, end: event.target.value });
           }}
-          className={day}
         />
       </div>
     </div>

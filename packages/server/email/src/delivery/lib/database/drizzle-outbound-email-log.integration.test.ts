@@ -8,6 +8,7 @@ import type { EmailEnvelope } from "../email-envelope.js";
 import { type OutboundEmailId, outboundEmailIdSchema } from "../outbound-email-status.js";
 import { DrizzleOutboundEmailLog } from "./drizzle-outbound-email-log.js";
 import { outboundEmail } from "./generated-tables/outbound-emails.tables.js";
+import { outboundEmailColumnFilters } from "./outbound-email-column-filters.js";
 
 const EARLIER = new Date("2026-10-01T09:00:00.000Z");
 const LATER = new Date("2026-10-01T10:00:00.000Z");
@@ -107,6 +108,22 @@ describe("DrizzleOutboundEmailLog (integration)", () => {
     const page = await log.list({ recipient: "%", offset: 0, limit: 25 });
 
     expect(page.total).toBe(0);
+  });
+
+  it("narrows by column filters without widening the recipient search", async () => {
+    const dana = await seed({ envelope: { to: [{ address: "dana@example.test" }] }, createdAt: EARLIER });
+    await seed({ envelope: { to: [{ address: "lee@example.test" }] }, createdAt: LATER });
+    const clauses = outboundEmailColumnFilters.parse("status.inArray.sent*templateName.iLike.sign-in");
+
+    const page = await log.list({
+      recipient: "dana",
+      columnFilter: { clauses, joinOperator: "or" },
+      offset: 0,
+      limit: 25,
+    });
+
+    expect(page.total).toBe(1);
+    expect(page.rows.map((row) => row.id)).toEqual([dana]);
   });
 
   it("reads a stored envelope it can no longer parse as null rather than failing", async () => {

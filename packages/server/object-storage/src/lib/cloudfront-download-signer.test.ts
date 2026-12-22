@@ -40,15 +40,15 @@ function verifiedResource(signed: string): string {
 }
 
 describe("CloudFrontDownloadSigner", () => {
-  it("signs an exact encoded resource and attachment filename together", () => {
-    const signed = signer.sign("maintenance/manual with #.pdf", 300, 'Mañana "one".pdf');
+  it("signs an exact encoded resource and attachment filename together", async () => {
+    const signed = await signer.sign("maintenance/manual with #.pdf", 300, 'Mañana "one".pdf');
     const resource = new URL(verifiedResource(signed));
     expect(resource.pathname).toBe("/files/maintenance/manual%20with%20%23.pdf");
     expect(resource.searchParams.get("download")).toBe('Mañana "one".pdf');
     expect(new URL(signed).searchParams.get("Expires")).toBe(String(now.getTime() / 1000 + 300));
   });
-  it("encodes filename asterisks so the signed resource has no wildcard", () => {
-    const signed = signer.sign("manual.pdf", 60, "report*.pdf");
+  it("encodes filename asterisks so the signed resource has no wildcard", async () => {
+    const signed = await signer.sign("manual.pdf", 60, "report*.pdf");
     const resource = verifiedResource(signed);
     expect(resource).not.toContain("*");
     expect(resource).toContain("download=report%2A.pdf");
@@ -80,10 +80,10 @@ describe("CloudFrontDownloadSigner", () => {
       expect(attachmentResource.searchParams.get("download")).toBe("Manual.pdf");
     },
   );
-  it("rejects traversal, wildcard resources, temporary uploads and unbounded expiry", () => {
+  it("rejects traversal, wildcard resources, temporary uploads and unbounded expiry", async () => {
     for (const key of ["../secret", "x/../secret", "x/*", "x//y", "/secret", "quarantine/identity/x"]) {
-      expect(() => signer.sign(key, 60)).toThrow();
+      await expect(signer.sign(key, 60)).rejects.toThrow();
     }
-    for (const expiry of [0, -1, 3601, Infinity, 1.5]) expect(() => signer.sign("x", expiry)).toThrow();
+    for (const expiry of [0, -1, 3601, Infinity, 1.5]) await expect(signer.sign("x", expiry)).rejects.toThrow();
   });
 });

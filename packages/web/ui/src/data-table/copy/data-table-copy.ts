@@ -4,6 +4,8 @@ import { createCopyHook, defineCopy, type CopyKey, type CopyTranslator } from ".
 export const dataTableCopy = defineCopy({
   "dataTable.action.addFilter": { en: "Add Filter" },
   "dataTable.action.addSort": { en: "Add Sort" },
+  "dataTable.action.apply": { en: "Apply" },
+  "dataTable.action.cancel": { en: "Cancel" },
   "dataTable.action.clear": { en: "Clear" },
   "dataTable.action.clearFilter": { en: "Clear Filter" },
   "dataTable.action.clearNamedFilter": {
@@ -16,7 +18,7 @@ export const dataTableCopy = defineCopy({
   "dataTable.action.resetSorting": { en: "Reset Sorting" },
   "dataTable.action.removeFilter": { en: "Remove Filter" },
   "dataTable.action.removeSort": { en: "Remove Sort" },
-  "dataTable.action.columns": { en: "Columns" },
+  "dataTable.action.settings": { en: "Settings" },
   "dataTable.action.showAllColumns": { en: "Show All" },
   "dataTable.action.details": { en: "Details" },
   "dataTable.action.filters": { en: "Filters" },
@@ -30,9 +32,20 @@ export const dataTableCopy = defineCopy({
     en: "Remove {filterLabel}: {valueLabel}",
   },
 
-  "dataTable.columns.heading": { en: "Shown Columns" },
-  "dataTable.columns.hiddenCount_one": { en: "{count} Column Hidden" },
-  "dataTable.columns.hiddenCount_other": { en: "{count} Columns Hidden" },
+  "dataTable.columns.heading": { en: "Columns" },
+  "dataTable.columns.hiddenCount_one": { en: "{count} Hidden" },
+  "dataTable.columns.hiddenCount_other": { en: "{count} Hidden" },
+  "dataTable.columns.noteHidden_one": { en: "{count} Column Hidden" },
+  "dataTable.columns.noteHidden_other": { en: "{count} Columns Hidden" },
+  "dataTable.columns.menuWithHidden_one": { en: "Settings, {count} Hidden" },
+  "dataTable.columns.menuWithHidden_other": { en: "Settings, {count} Hidden" },
+  "dataTable.columns.resizeNamed": { en: "Resize {columnLabel} Column" },
+  "dataTable.columns.resetLayout": { en: "Reset Layout" },
+  "dataTable.columns.pinNamed": { en: "Pin {columnLabel} Column" },
+  "dataTable.columns.unpinNamed": { en: "Unpin {columnLabel} Column" },
+  "dataTable.scroll.region": { en: "Table, Scrolls Sideways" },
+  "dataTable.scroll.left": { en: "Scroll Table Left" },
+  "dataTable.scroll.right": { en: "Scroll Table Right" },
 
   "dataTable.state.loading": { en: "Loading Table" },
   "dataTable.state.updating": { en: "Updating Table" },
@@ -96,6 +109,9 @@ export const dataTableCopy = defineCopy({
   "dataTable.filter.searchNamed": { en: "Search {columnLabel}" },
   "dataTable.filter.pillValue": { en: "{filterLabel}: {valueList}" },
   "dataTable.filter.appliedValue": { en: "{filterLabel}: {valueLabel}" },
+  "dataTable.filter.emptyChoiceAlone": {
+    en: "{emptyLabel} can't be combined with other choices.",
+  },
   "dataTable.filter.appliedList": { en: "Applied Filters" },
   "dataTable.filter.openCommandMenu": {
     en: "Open Filter Menu",
@@ -142,7 +158,8 @@ export const dataTableCopy = defineCopy({
   "dataTable.sort.descending": { en: "Desc" },
 
   "dataTable.pagination.rowsPerPage": { en: "Rows per Page" },
-  "dataTable.pagination.page": { en: "Page {page} of {pageCount}" },
+  "dataTable.pagination.pageLabel": { en: "Page" },
+  "dataTable.pagination.pageCount": { en: "of {pageCount}" },
   "dataTable.pagination.selectedRows_one": {
     en: "{count} of {totalCount} row selected.",
   },
@@ -157,7 +174,104 @@ export const dataTableCopy = defineCopy({
   "dataTable.date.label": { en: "Date" },
   "dataTable.date.from": { en: "From" },
   "dataTable.date.to": { en: "To" },
+  "dataTable.date.filterType": { en: "Date Filter Type" },
+  "dataTable.date.singleDate": { en: "Single Date" },
+  "dataTable.date.dateWindow": { en: "Date Window" },
+  "dataTable.date.selectedDate": { en: "Selected Date" },
+  "dataTable.date.startDate": { en: "Start Date" },
+  "dataTable.date.endDate": { en: "End Date" },
+  "dataTable.date.pickStart": { en: "Pick start" },
+  "dataTable.date.pickEnd": { en: "Pick end" },
+  "dataTable.date.noStart": { en: "No start" },
+  "dataTable.date.noEnd": { en: "No end" },
+  "dataTable.date.pickAnyDay": { en: "Click any day on the calendar" },
+  "dataTable.date.noDate": { en: "No date" },
+  "dataTable.date.noDates": { en: "No dates" },
+  "dataTable.date.onOrAfter": { en: "On or after" },
+  "dataTable.date.onOrBefore": { en: "On or before" },
+  "dataTable.date.openWindowCue": {
+    en: "Open-ended window — click any date to set a new range",
+  },
+  "dataTable.date.dayCount_one": { en: "{count} day" },
+  "dataTable.date.dayCount_other": { en: "{count} days" },
+  "dataTable.date.stepPickStart": { en: "Step 1 of 2 — click a start date" },
+  "dataTable.date.stepPickEnd": {
+    en: "Step 2 of 2 — click an end date, or Apply for 1 day",
+  },
+  "dataTable.date.clickToSetWindow_one": {
+    en: "Click to set {count}-day window",
+  },
+  "dataTable.date.clickToSetWindow_other": {
+    en: "Click to set {count}-day window",
+  },
+  "dataTable.date.windowReady_one": {
+    en: "{count}-day window ready — click any date to change",
+  },
+  "dataTable.date.windowReady_other": {
+    en: "{count}-day window ready — click any date to change",
+  },
+  "dataTable.date.summaryCleared": {
+    en: "Cleared — click Apply to show all rows",
+  },
+  "dataTable.date.summaryPickSingle": { en: "Pick a date to filter" },
+  "dataTable.date.summaryPickWindow": {
+    en: "Pick start and end dates for a window",
+  },
+  "dataTable.date.summarySingle": { en: "Matches {columnLabel} on {date}" },
+  "dataTable.date.summaryOnOrAfter": {
+    en: "Matches {columnLabel} on or after {date}",
+  },
+  "dataTable.date.summaryOnOrBefore": {
+    en: "Matches {columnLabel} on or before {date}",
+  },
+  "dataTable.date.summaryRange": {
+    en: "Matches {columnLabel} {from} – {to}",
+  },
+  "dataTable.date.applyCount_one": { en: "Apply · {count} Day" },
+  "dataTable.date.applyCount_other": { en: "Apply · {count} Days" },
   "dataTable.range.to": { en: "to" },
+
+  "dataTable.export.action.generateCsv": { en: "Export CSV" },
+  "dataTable.export.action.generateExcel": { en: "Export Excel" },
+  "dataTable.export.action.cancel": { en: "Cancel" },
+  "dataTable.export.action.close": { en: "Close" },
+  "dataTable.export.action.clearDates": { en: "Clear Dates" },
+  "dataTable.export.title": { en: "Export CSV" },
+  "dataTable.export.description": {
+    en: "The file uses the table's current filters and sort.",
+  },
+  "dataTable.export.format.legend": { en: "Format" },
+  "dataTable.export.format.csv": { en: "CSV" },
+  "dataTable.export.format.excel": { en: "Excel (.xlsx)" },
+  "dataTable.export.format.help": {
+    en: "CSV works with any tool. Excel keeps codes like 01-08-20 as typed.",
+  },
+  "dataTable.export.columns.legend": { en: "Columns to Include" },
+  "dataTable.export.rowCap": { en: "Exports stop at the first 10,000 rows." },
+  "dataTable.export.dateRange.requiredHelp": {
+    en: "Pick the first and last day to export.",
+  },
+  "dataTable.export.dateRange.optionalHelp": {
+    en: "Leave empty to export every day.",
+  },
+  "dataTable.export.dateRange.none": { en: "No dates picked" },
+  "dataTable.export.dateRange.missing": {
+    en: "Pick a first and last day to export.",
+  },
+  "dataTable.export.noRowsMatch": {
+    en: "No rows match these options. Change them and export again.",
+  },
+  "dataTable.export.truncated": {
+    en: "The file stopped at the first 10,000 rows. Narrow the filters or dates to export the rest.",
+  },
+  "dataTable.export.failure.csv": {
+    en: "The CSV file could not be built. Try again.",
+  },
+  "dataTable.export.failure.excel": {
+    en: "The Excel file could not be built. Try again or choose CSV.",
+  },
+  "dataTable.export.value.yes": { en: "Yes" },
+  "dataTable.export.value.no": { en: "No" },
 
   "dataTable.sortable.notOverDroppable": {
     en: "The item is no longer over a drop area. Press escape to cancel.",
@@ -178,7 +292,7 @@ export const dataTableCopy = defineCopy({
     en: 'Item "{itemId}" dropped at position {position} of {total}.',
   },
   "dataTable.sortable.cancelled": {
-    en: 'Sorting cancelled. Item "{itemId}" returned to position {position} of {total}.',
+    en: 'Sorting canceled. Item "{itemId}" returned to position {position} of {total}.',
   },
   "dataTable.sortable.movingUp": {
     en: 'Item "{itemId}" is moving up to position {position} of {total}.',

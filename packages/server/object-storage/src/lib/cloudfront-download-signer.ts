@@ -34,7 +34,7 @@ export class CloudFrontDownloadSigner {
     this.now = options.now;
   }
 
-  sign(key: string, expiresInSeconds: number, fileName?: string): string {
+  async sign(key: string, expiresInSeconds: number, fileName?: string): Promise<string> {
     if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > 3600) {
       throw new Error("CloudFront download expiry must be between 1 and 3600 seconds");
     }
@@ -47,7 +47,7 @@ export class CloudFrontDownloadSigner {
     }
     const url = new URL(`${this.baseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`);
     if (fileName !== undefined) url.searchParams.set("download", fileName);
-    const { getSignedUrl } = loadCloudFrontSigner();
+    const { getSignedUrl } = await loadCloudFrontSigner();
     return getSignedUrl({
       url: url.href.replace(/\*/g, "%2A"),
       keyPairId: this.options.keyPairId,

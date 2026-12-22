@@ -14,7 +14,7 @@ export async function cloneSpiceDbDatastore(input: {
   }
 
   const connection = createPostgresConnection(
-    { connectionString: input.adminUrl, schema: {}, maxConnections: 1 },
+    { connectionString: input.adminUrl, schema: {}, maxConnections: 1, statementTimeoutMs: 0 },
     {
       error: (context, message) => input.log?.info(context, message ?? "Postgres snapshot connection error"),
     },

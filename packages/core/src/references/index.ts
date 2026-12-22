@@ -24,8 +24,13 @@ export {
 export {
   buildDanglingValueQuery,
   checkCrossDomainReferences,
-  type CrossDomainReferenceQueryClient,
+  type CheckCrossDomainReferencesOptions,
 } from "./lib/database/check-cross-domain-references.js";
+export type {
+  CrossDomainReferenceConnection,
+  CrossDomainReferencePool,
+  CrossDomainReferenceQueryClient,
+} from "./lib/database/statement-timeout.js";
 export { formatCleanReport, formatDanglingReferenceReport } from "./lib/logic/format-dangling-reference-report.js";
 export {
   CheckCrossDomainReferences,

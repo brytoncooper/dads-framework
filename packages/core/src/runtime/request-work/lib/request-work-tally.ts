@@ -43,7 +43,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * rather than of every importer.
  */
 export type RequestWorkTally = {
-  /** Statements issued on a pooled connection, the actor stamp excluded. */
+  /**
+   * Statements the application issued on a pooled connection. Excludes the
+   * actor stamp and every statement an authorization call ran to answer
+   * itself, whose cost is in `authzCheckCount` and `authzMs`.
+   */
   readonly dbQueryCount: number;
   /** Wall time inside those statements. Overlaps itself when they run concurrently. */
   readonly dbMs: number;
@@ -98,6 +102,12 @@ type CountingTally = {
 };
 
 const requestWork = new AsyncLocalStorage<CountingTally>();
+/**
+ * The tally whose authorization call is running. It names the tally rather
+ * than saying "inside one", so a measurement opened within that call still
+ * counts its own statements.
+ */
+const authorizationCallOf = new AsyncLocalStorage<CountingTally>();
 const talliesByRequest = new WeakMap<object, CountingTally>();
 
 /**
@@ -129,12 +139,41 @@ export function requestWorkOf(request: object): RequestWorkTally | undefined {
   return talliesByRequest.get(request);
 }
 
-/** Charges one database statement, taking `elapsedMs`, to the current request. */
+/**
+ * Charges one database statement, taking `elapsedMs`, to the current request.
+ * Charges nothing inside an authorization call, which is charged as a whole.
+ */
 export function countDatabaseQuery(elapsedMs: number): void {
+  captureDatabaseQueryCharge()(elapsedMs);
+}
+
+/**
+ * Decides now which request pays for a statement about to be issued, and
+ * returns the function that charges it once its elapsed time is known.
+ *
+ * For a driver that reports completion through a callback: that callback can
+ * fire in another task's async context, or in none, and would charge the wrong
+ * request. The returned function does nothing when the statement was issued
+ * outside a request or inside an authorization call.
+ */
+export function captureDatabaseQueryCharge(): (elapsedMs: number) => void {
   const tally = requestWork.getStore();
-  if (tally === undefined) return;
-  tally.dbQueryCount += 1;
-  tally.dbMs += elapsedMs;
+  if (tally === undefined || authorizationCallOf.getStore() === tally) return () => undefined;
+  return (elapsedMs) => {
+    tally.dbQueryCount += 1;
+    tally.dbMs += elapsedMs;
+  };
+}
+
+/**
+ * Runs `work` as an authorization call, so the statements it issues are not
+ * also charged to the request as the application's own.
+ */
+export async function asAuthorizationCall<T>(work: () => Promise<T> | T): Promise<T> {
+  const tally = requestWork.getStore();
+  if (tally === undefined) return work();
+  // `async` so a lazy query `work` returns is started in here, not by the caller's `await`.
+  return authorizationCallOf.run(tally, async () => work());
 }
 
 /** Charges one authorization call, taking `elapsedMs`, to the current request. */

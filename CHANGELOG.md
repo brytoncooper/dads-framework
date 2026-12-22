@@ -4,6 +4,46 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`@dads-framework/core` contract filters, impersonation actor fields, fault causes & query accounting:**
+  - `@dads-framework/core/contract`: Added `filterSpec`, `filterField.{text,enum,id,number,date,boolean}`, `matchesFilters`, `decodeFilterParamString`, `headerFilterOperators`, `FILTER_OPERATORS`, `JOIN_OPERATORS`, and `MAX_FILTER_CLAUSES`.
+  - `@dads-framework/core/audit-actor`: Added optional `supportSessionId`, `onBehalfOfUserId`, and `impersonationId` to `AuditActor` and `auditActorSchema`.
+  - `@dads-framework/core/runtime/diagnostics`: `describeException` now extracts bounded, cycle-safe `causes` (depth 4) and `postgres` SQLSTATE metadata (`postgresErrorMetadata`) without reading sensitive driver fields.
+  - `@dads-framework/core/runtime/request-work`: Added `captureDatabaseQueryCharge` so authorization-charged DB queries are attributed accurately, and `recordReference` / `referenceQueryTimeoutMs` support.
+- **`@dads-framework/postgres` pool timeouts, nested-checkout guard, lock pool, custom actor setting & `compileFilters`:**
+  - `createPostgresConnection` adds `connectionTimeoutMillis` (10 s default), `statementTimeoutMs` (25 s default, `0` disables), `idleInTransactionSessionTimeoutMs` (60 s default, `0` disables), `enableNestedCheckoutGuard` (on outside production, throws `NestedQueryPoolCheckoutError`), and `auditActorSettingName` (`DEFAULT_AUDIT_ACTOR_SETTING_NAME` = `"dads.audit_actor"`, strictly validated).
+  - Added `createPostgresLockPool` (`LOCK_POOL_BRAND`, `LockPool`) with bounded connections and no session statement timeouts.
+  - Added `compileFilters`, `compileColumnClause`, and `escapeLikePattern` compiling `@dads-framework/core/contract` filter clauses into parameterized Drizzle SQL.
+- **`@dads-framework/http` Postgres 503 mapping, impersonation/audience/MCP policies, WebSocket drain, typed headers & stdio MCP:**
+  - Mapped Postgres SQLSTATE `57014` → `503 QUERY_TIMED_OUT` and `55P03` → `503 RESOURCE_BUSY` (bounded, cycle- and hostile-getter-safe, including Pino serialization fallback).
+  - Added optional `onBehalfOfUserId`, `supportSessionId`, and `impersonationId` to `RequestRecord`, `whileImpersonating` (`"refused" | "allowed"`, `IMPERSONATION_REFUSED`), `audience` scoping (`404` on routes, MCP list/call filtering), and exact-match `clientRedirectUris` allowlisting on `createMcpEndpoint`.
+  - Added `webSocketCloseGraceMs` (default 2,000 ms, sends WS close `1001` then destroys silent connections) to `createHttpApp` and `startHttpHost`, and added read-only lowercase `headers` (`RouteRequestHeaders`) to typed route handler contexts.
+  - Added `@dads-framework/http/mcp-stdio` exporting `serveMcpStdio` and `McpStdioOptions`.
+- **`@dads-framework/email` 3-tier React Email customization & outbound log `columnFilter`:**
+  - `@dads-framework/email/templates`: Added `EmailThemeProvider`, `useEmailTheme`, `mergeEmailTheme`, `EmailThemeOverrides`, `EmailLayoutComponent`, per-template `layout` (`"default" | "none" | EmailLayoutComponent`), `createReactEmailDocumentRenderer`, and options-object composition on `createEmailTemplateRenderer` / `createEmailTemplateRegistry` (while keeping bare `EmailBranding` and default HTML/text output byte-identical).
+  - `@dads-framework/email/delivery`: Added `outboundEmailColumnFilters` and `columnFilter` support on `DrizzleOutboundEmailLog.list`.
+- **`@dads-framework/job-queue` scheduled-run lock & disabled jobs:** Added `acquireScheduledRunLock`, `disabledJobs`, and `parseDisabledJobs` to `createJobQueue`.
+- **`@dads-framework/documents/xlsx` metadata sheet fallback, free-form grid sheets & column `numberFormat`:** Added configurable `metadataSheetName` / `fallbackMetadataSheetNames`, validated `kind: "grid"` sheets (cell styles, merges, frozen panes, auto-filters, print setup), and `WorkbookColumn.numberFormat`.
+- **`@dads-framework/client` request dispatch & create-failure classification:** Exported `sendApiRequest`, `ApiRequestDispatch`, `classifyCreateMutationFailure`, and `CreateSaveFailureKind`.
+- **`@dads-framework/ui` upstream core primitives & configurable `data-table`:**
+  - Added `InputOTP`, `QrCode`, `RangeCalendar`, `Button` `variant="quiet"`, `formatTimeZoneAbbreviation`, `ListPageShell` viewport framing, `MasterDetailLayout` `railWidth`, `ListViewTabs` icons & `"critical"` count tone, and sticky inset-shadow pinned-column dividers on `Table`.
+  - Added `DataTableConfigProvider` (`defaultPageSize: 25`, `storageKeyPrefix: "dads.data-table"`), `createDataTableSearch`, `toApiFilterParams`, header filters (`filterInHeader`), column sizing/pinning persistence, `fillsViewport`, and generic CSV/XLSX export UI & helpers (`DataTableWorkbookWriter`).
+
+### Fixed
+
+- **`@dads-framework/object-storage` CommonJS bundle safety, disk rollback & orphan sweep:** Replaced `createRequire(import.meta.url)` with dynamic `import()` inside `try`, serialized per-key disk completions/deletes with inode-tracked metadata rollback and free-space guard (`minFreeBytes`), swept stale orphan metadata/sidecars on `checkWritable()`, and added `scripts/checks/check-cjs-bundle.mjs` (plus CJS `import.meta.url` guards in `feature-flags`, `identity`, and `audit`).
+- **`@dads-framework/audit` bounded retention pruning:** Batched `request_log` and `client_diagnostic_events` retention deletes (`DEFAULT_AUDIT_PRUNE_BATCH_SIZE = 5,000`).
+- **`@dads-framework/spicedb-access` datastore clone timeout:** Passed `statementTimeoutMs: 0` in `cloneSpiceDbDatastore` so `CREATE DATABASE ... TEMPLATE` is not interrupted by the new default statement timeout.
+
+### Changed
+
+- **Breaking (`@dads-framework/object-storage`):** `CloudFrontDownloadSigner.sign` now returns `Promise<string>` to support lazy optional-peer loading without `createRequire`.
+- **Breaking (`@dads-framework/http`):** `headers` (`RouteRequestHeaders`) is now a required property on typed route handler context objects.
+- **Breaking (`@dads-framework/ui`):** `DateRangeField` removed its `separator` prop; `DatePicker` and `DateRangePicker` are now inline calendars; `getColumnPinningStyle` removed `withBorder`; `dataTable.action.columns` and `dataTable.pagination.page` copy keys were replaced.
+
 ## [@dads-framework/testing 0.11.0] - 2026-12-22
 
 Independent testing release of `@dads-framework/testing`, its five companion packages (`@dads-framework/path-aliases`, `@dads-framework/testing-dst`, `@dads-framework/testing-esbuild`, `@dads-framework/testing-eslint`, `@dads-framework/testing-nx`), and its seven `@dads-framework/testing-native-*` packages (framework packages remain at `0.6.10`).

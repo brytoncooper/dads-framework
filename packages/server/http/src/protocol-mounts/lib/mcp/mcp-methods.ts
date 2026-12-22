@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { type AuditActor, runWithAuditActor } from "@dads-framework/core/audit-actor";
+import { isInAudience } from "../../../lib/audience.js";
 import type { AuditActorForSubject } from "../../../index.js";
 import type { IsMcpToolSetOn, McpCaller, McpTool, McpToolResult, McpToolSet } from "../../../index.js";
 
@@ -14,10 +15,11 @@ import {
 } from "./json-rpc.js";
 
 /**
- * What each MCP method answers, for one authenticated caller. No HTTP here:
- * `mcp-endpoint.ts` has already checked the origin, the bearer and the body,
- * and turns an `insufficient-scope` outcome into the 403 the authorization
- * spec asks for.
+ * What each MCP method answers, for one authenticated caller. No transport
+ * here: over HTTP, `mcp-endpoint.ts` has already checked the origin, the bearer
+ * and the body, and turns an `insufficient-scope` outcome into the 403 the
+ * authorization spec asks for. Over stdio, `serve-mcp-stdio.ts` names the
+ * caller once and writes every answer as one line.
  */
 
 /** Newest first. A client asking for one of these gets it echoed back. */
@@ -72,7 +74,9 @@ export type McpMethodsOptions = Readonly<{
   auditActorForSubject?: AuditActorForSubject;
   /**
    * Whether a tool set is on for this caller. A set that is off is left out
-   * of `tools/list` and its tools answer as unknown. Absent: every set is on.
+   * of `tools/list` and its tools answer as unknown. Absent: a set is on
+   * unless it names an `audience` the caller is not in. Supplied, it decides
+   * alone, `audience` included.
    */
   isToolSetOn?: IsMcpToolSetOn;
   /** A tool or the endpoint threw: the agent gets a generic refusal, this gets the error. */
@@ -102,7 +106,7 @@ const initializeParamsSchema = z.object({
 export function createMcpMethods(options: McpMethodsOptions): McpMethods {
   const tools = registerTools(options.toolSets);
   requireListingWithin(tools, options.maxListingBytes);
-  const isToolSetOn: IsMcpToolSetOn = options.isToolSetOn ?? (() => Promise.resolve(true));
+  const isToolSetOn: IsMcpToolSetOn = options.isToolSetOn ?? isCallerInAudience;
 
   async function answer(request: JsonRpcRequest, session: McpSession): Promise<McpMethodOutcome> {
     switch (request.method) {
@@ -204,6 +208,11 @@ export function createMcpMethods(options: McpMethodsOptions): McpMethods {
   }
 
   return { answer };
+}
+
+/** A tool set with no audience is for everyone; one with an audience is for nobody else. */
+function isCallerInAudience(toolSet: McpToolSet, caller: McpCaller): Promise<boolean> {
+  return Promise.resolve(isInAudience(toolSet.audience, caller.audiences));
 }
 
 /** The audit actor's longest client id and name (`auditActorSchema`). */

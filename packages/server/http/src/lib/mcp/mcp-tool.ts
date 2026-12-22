@@ -2,6 +2,8 @@ import type { z } from "zod";
 
 import type { SubjectRef } from "@dads-framework/access/runtime";
 
+import type { Audience, AudienceRequirement } from "../audience.js";
+
 /**
  * The signed-in person behind one MCP request. The endpoint resolves it from
  * the OAuth bearer before any tool runs; tools act as this subject through the
@@ -18,6 +20,10 @@ export type McpCaller = Readonly<{
   clientId?: string;
   /** The name that client registered under, when it gave one. */
   clientName?: string;
+  /** The redirect URIs that client registered, for a policy that depends on where it lives. */
+  clientRedirectUris?: readonly string[];
+  /** The audiences this person is in, matched against a tool set's `audience`. */
+  audiences?: readonly Audience[];
 }>;
 
 /** What a tool hands back, in MCP's own content shapes. */
@@ -62,9 +68,15 @@ export type McpToolSet = Readonly<{
    * caller, and a set that is off is neither listed nor callable.
    */
   featureFlag?: string;
+  /**
+   * Who this set is for. By default a caller outside it neither sees nor calls
+   * the set. A supplied `isToolSetOn` replaces that default, so it must decide
+   * the audience too (`isInAudience` is the same comparison).
+   */
+  audience?: AudienceRequirement;
 }>;
 
-/** Whether one tool set is on for one caller (its feature flag, typically). */
+/** Whether one tool set is on for one caller (its feature flag and audience, typically). */
 export type IsMcpToolSetOn = (toolSet: McpToolSet, caller: McpCaller) => Promise<boolean>;
 
 /**
@@ -97,4 +109,8 @@ export type ResolveMcpBearer = (authorization: string | undefined) => Promise<Re
   clientId?: string;
   /** The name that client registered under, when it gave one. */
   clientName?: string;
+  /** The redirect URIs that client registered with the authorization server. */
+  clientRedirectUris?: readonly string[];
+  /** The audiences the person is in. */
+  audiences?: readonly Audience[];
 }> | null>;

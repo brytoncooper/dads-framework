@@ -17,3 +17,5 @@ export {
   type RunningJobSchedule,
 } from "./core/index.js";
 export { createJobQueue, type CreateJobQueueOptions } from "./lib/create-job-queue.js";
+export { parseDisabledJobs } from "./lib/disabled-jobs.js";
+export type { AcquireScheduledRunLock, ReleaseScheduledRunLock, ScheduledRunTick } from "./lib/scheduled-run-lock.js";

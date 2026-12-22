@@ -7,11 +7,14 @@ import {
   systemActor,
   type AuditActor,
 } from "@dads-framework/core/audit-actor";
+import { measureWork } from "@dads-framework/core/runtime/request-work";
+import { DEFAULT_AUDIT_ACTOR_SETTING_NAME } from "./audit-actor-setting-name.js";
 import {
   AUDIT_ACTOR_STAMP_SQL,
   checkOutStampedClient,
   createAttributedPool,
   stampAuditActor,
+  stampClientWithActor,
   type AuditActorSource,
   type StampableClient,
 } from "./attributed-pool.js";
@@ -96,6 +99,65 @@ describe("stampAuditActor", () => {
   });
 });
 
+describe("the actor setting name", () => {
+  it("defaults to the setting the framework's own trigger reads", async () => {
+    const client = new RecordingClient();
+
+    await stampClientWithActor(client, USER_ACTOR);
+
+    expect(DEFAULT_AUDIT_ACTOR_SETTING_NAME).toBe("dads.audit_actor");
+    expect(client.statements.map((statement) => statement.values[0])).toEqual(["dads.audit_actor"]);
+  });
+
+  it("stamps the setting an application names, on a client and on every checkout", async () => {
+    const client = new RecordingClient();
+
+    await stampClientWithActor(client, USER_ACTOR, "acme.audit_actor");
+    await checkOutStampedClient(() => Promise.resolve(client), sourceOf(undefined), "acme.audit_actor");
+
+    expect(client.statements.map((statement) => statement.values)).toEqual([
+      ["acme.audit_actor", JSON.stringify(USER_ACTOR)],
+      ["acme.audit_actor", ""],
+    ]);
+  });
+
+  it.each([
+    "audit_actor",
+    "acme.audit.actor",
+    "Acme.audit_actor",
+    "1acme.audit_actor",
+    "acme.",
+    ".audit_actor",
+    "acme.audit-actor",
+    "acme.audit_actor\n",
+    "acme.audit_actor', 'x', false); drop table notes; --",
+    "",
+  ])("refuses %j before any statement runs", async (settingName) => {
+    const client = new RecordingClient();
+
+    expect(() => createAttributedPool({}, sourceOf(USER_ACTOR), settingName)).toThrow(/auditActorSettingName/);
+    await expect(stampClientWithActor(client, USER_ACTOR, settingName)).rejects.toThrow(/auditActorSettingName/);
+    expect(client.statements).toEqual([]);
+  });
+
+  it("carries the impersonation fields that are present and no key for those that are not", async () => {
+    const client = new RecordingClient();
+    const impersonating: AuditActor = {
+      ...USER_ACTOR,
+      onBehalfOfUserId: "user-2",
+      supportSessionId: "support-1",
+      impersonationId: "impersonation-1",
+    };
+
+    await stampClientWithActor(client, impersonating, "acme.audit_actor");
+    await stampClientWithActor(client, USER_ACTOR, "acme.audit_actor");
+
+    const stamped = client.statements.map((statement): unknown => JSON.parse(statement.values[1] ?? ""));
+    // toStrictEqual: a key present with no value must fail.
+    expect(stamped).toStrictEqual([impersonating, USER_ACTOR]);
+  });
+});
+
 describe("checkOutStampedClient", () => {
   it("stamps before the caller's first statement", async () => {
     const client = new RecordingClient();
@@ -146,6 +208,22 @@ describe("checkOutStampedClient", () => {
     const refusal = new Error("pool exhausted");
 
     await expect(checkOutStampedClient(() => Promise.reject(refusal), sourceOf(undefined))).rejects.toThrow(refusal);
+  });
+});
+
+describe("counting on an attributed checkout", () => {
+  it("never charges the stamp to the request, on a reused client either", async () => {
+    const client = new RecordingClient();
+    const checkOut = () => checkOutStampedClient(() => Promise.resolve(client), sourceOf(USER_ACTOR));
+    await checkOut();
+
+    const { tally } = await measureWork(async () => {
+      const reused = await checkOut();
+      await reused.query("select 1", []);
+    });
+
+    expect(client.texts).toEqual([AUDIT_ACTOR_STAMP_SQL, AUDIT_ACTOR_STAMP_SQL, "select 1"]);
+    expect(tally.dbQueryCount).toBe(1);
   });
 });
 

@@ -48,6 +48,30 @@ describe("buildRequestRecord", () => {
     expect(record.traceId).toBe("4bf92f3577b34da6a3ce929d0e0e4736");
   });
 
+  it("names the staff member and the user they acted for", () => {
+    const attribution = {
+      onBehalfOfUserId: "user-1",
+      supportSessionId: "support-1",
+      impersonationId: "impersonation-1",
+    };
+    const record = buildRequestRecord(
+      input({ actor: { kind: "user", id: "staff-1", requestId: "request-1", ...attribution } }),
+    );
+
+    expect(record).toMatchObject({ actorId: "staff-1", ...attribution });
+  });
+
+  it.each([{ kind: "user", id: "user-1", requestId: "request-1" }, undefined])(
+    "omits the staff attribution fields when the actor has none",
+    (actor) => {
+      const record = buildRequestRecord(input({ actor }));
+
+      expect(Object.keys(record)).not.toEqual(expect.arrayContaining(["onBehalfOfUserId"]));
+      expect(Object.keys(record)).not.toEqual(expect.arrayContaining(["supportSessionId"]));
+      expect(Object.keys(record)).not.toEqual(expect.arrayContaining(["impersonationId"]));
+    },
+  );
+
   it("leaves the trace null when nothing was tracing", () => {
     // The normal state for an offline deployment. The row and its work
     // counters are complete without it, because they were never sampled.

@@ -13,6 +13,9 @@ export const MASTER_DETAIL_DESKTOP_QUERY = "(min-width: 1024px)";
 /** The list's own URL params: the only search a link between records or back to the list carries. */
 export type MasterDetailListSearch = Readonly<Record<string, string | number | undefined>>;
 
+/** How wide the list rail stands on desktop: "default" (18rem) or "wide" (22rem). */
+export type MasterDetailRailWidth = "default" | "wide";
+
 const MasterDetailPaneContext = React.createContext(false);
 const MasterDetailListSearchContext = React.createContext<MasterDetailListSearch | undefined>(undefined);
 
@@ -46,10 +49,12 @@ export function useIsMasterDetailDesktop(): boolean {
 }
 
 /**
- * The master-detail frame for a list section: a list rail about 288px
- * (18rem, matching the sidebar) wide that is always visible on desktop, and the selected record's own show
- * page beside it. Each pane scrolls on its own, so the rail keeps its scroll
- * position while the record changes.
+ * The master-detail frame for a list section: a list rail that is always
+ * visible on desktop, and the selected record's own show page beside it. The
+ * rail is about 288px (18rem, matching the sidebar) wide by default;
+ * `railWidth="wide"` gives it about 352px (22rem) for a section whose rows
+ * carry longer names. Each pane scrolls on its own, so the rail keeps its
+ * scroll position while the record changes.
  *
  * Below the desktop breakpoint only one pane shows: the rail when nothing is
  * `selected` (the section's index address), the record when one is. The
@@ -71,6 +76,7 @@ export function MasterDetailLayout({
   selected,
   label,
   listSearch,
+  railWidth = "default",
   children,
 }: {
   /** The section's list rail, usually a `MasterDetailRail`. */
@@ -81,6 +87,8 @@ export function MasterDetailLayout({
   readonly label: string;
   /** The section's list search (the rail's filters and sort), carried by row and Back links. */
   readonly listSearch: MasterDetailListSearch;
+  /** The rail's desktop column: "default" is 18rem, "wide" is 22rem. */
+  readonly railWidth?: MasterDetailRailWidth;
   /** The record pane: the layout route's `<Outlet />`. */
   readonly children: React.ReactNode;
 }) {
@@ -92,7 +100,8 @@ export function MasterDetailLayout({
         data-fills-viewport=""
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col",
-          "lg:grid lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden",
+          "lg:grid lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden",
+          railWidth === "wide" ? "lg:grid-cols-[22rem_minmax(0,1fr)]" : "lg:grid-cols-[18rem_minmax(0,1fr)]",
         )}
       >
         <aside
@@ -109,7 +118,7 @@ export function MasterDetailLayout({
         <div
           data-slot="master-detail-record-pane"
           className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:p-6 [body:has([data-screen-assistant-launcher])_&]:pb-24",
+            "min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:p-6",
             "lg:flex",
             selected ? "flex" : "hidden",
           )}

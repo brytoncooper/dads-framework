@@ -11,6 +11,7 @@ import {
   ServiceUnavailableError,
 } from "../http-errors.js";
 import { rememberErrorCode, rememberException } from "../request-log/request-outcome.js";
+import { mapPostgresUnavailability } from "./logic/map-postgres-unavailability.js";
 import { requestIdOf } from "./request-id.js";
 
 /**
@@ -20,7 +21,8 @@ import { requestIdOf } from "./request-id.js";
  * JSON) keep their status but get the house error envelope; everything else —
  * domain errors and the unknown — delegates to the existing pure
  * `mapErrorToHttpResponse`, so the kind→status table lives in exactly one
- * file.
+ * file. Only what that table calls unknown is then read for a Postgres timeout
+ * or lock refusal, so a typed error keeps its own answer whatever caused it.
  */
 
 const TRANSPORT_CODES: Record<number, string> = {
@@ -32,14 +34,13 @@ const TRANSPORT_CODES: Record<number, string> = {
 
 /** Fastify decorates its own errors with a 4xx/5xx statusCode. */
 function isTransportError(error: unknown): error is { statusCode: number; message: string } {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "statusCode" in error &&
-    typeof error.statusCode === "number" &&
-    error.statusCode >= 400 &&
-    error.statusCode <= 599
-  );
+  if (typeof error !== "object" || error === null) return false;
+  try {
+    const statusCode: unknown = Reflect.get(error, "statusCode");
+    return typeof statusCode === "number" && statusCode >= 400 && statusCode <= 599;
+  } catch {
+    return false;
+  }
 }
 
 function mapHttpException(error: unknown, requestId: string): HttpErrorResponse | null {
@@ -94,6 +95,11 @@ function mapHttpException(error: unknown, requestId: string): HttpErrorResponse 
   return null;
 }
 
+function mapDomainOrUnknownError(error: unknown, requestId: string): HttpErrorResponse {
+  const mapped = mapErrorToHttpResponse(error, requestId);
+  return mapped.unexpected ? (mapPostgresUnavailability(error, requestId) ?? mapped) : mapped;
+}
+
 export type ErrorHandlingOptions = {
   /**
    * Where a fault goes besides the log line. Optional so the test
@@ -104,6 +110,52 @@ export type ErrorHandlingOptions = {
   readonly release?: string;
   readonly instanceId?: string;
 };
+
+function logUnexpectedError(request: FastifyRequest, requestId: string, error: unknown): void {
+  try {
+    request.log.error(
+      {
+        event: "unhandled.exception",
+        requestId,
+        err: error,
+      },
+      "request failed unexpectedly",
+    );
+  } catch {
+    const summary = describeException(error);
+    request.log.error(
+      {
+        event: "unhandled.exception",
+        requestId,
+        errorType: summary.type,
+        errorMessage: summary.message,
+        serializationFailed: true,
+      },
+      "request failed unexpectedly",
+    );
+  }
+}
+
+function recordUnexpectedFailure(
+  request: FastifyRequest,
+  requestId: string,
+  error: unknown,
+  options: ErrorHandlingOptions,
+): void {
+  logUnexpectedError(request, requestId, error);
+  // Beside the line, not instead of it: the line carries the full `err`
+  // serialization a human reads, and this carries the type and
+  // fingerprint a query groups by.
+  rememberException(request, describeException(error));
+  options.diagnostics?.captureException({
+    error,
+    source: "request",
+    requestId,
+    ...(request.routeOptions.url === undefined ? {} : { routeId: request.routeOptions.url }),
+    ...(options.release === undefined ? {} : { release: options.release }),
+    ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
+  });
+}
 
 export function installErrorHandling(app: FastifyInstance, options: ErrorHandlingOptions = {}): void {
   app.setErrorHandler((error: unknown, request: FastifyRequest, reply: FastifyReply) => {
@@ -122,28 +174,9 @@ export function installErrorHandling(app: FastifyInstance, options: ErrorHandlin
             },
             unexpected: false,
           }
-        : mapErrorToHttpResponse(error, requestId));
+        : mapDomainOrUnknownError(error, requestId));
     if (mapped.unexpected) {
-      request.log.error(
-        {
-          event: "unhandled.exception",
-          requestId,
-          err: error,
-        },
-        "request failed unexpectedly",
-      );
-      // Beside the line, not instead of it: the line carries the full `err`
-      // serialization a human reads, and this carries the type and
-      // fingerprint a query groups by.
-      rememberException(request, describeException(error));
-      options.diagnostics?.captureException({
-        error,
-        source: "request",
-        requestId,
-        ...(request.routeOptions.url === undefined ? {} : { routeId: request.routeOptions.url }),
-        ...(options.release === undefined ? {} : { release: options.release }),
-        ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
-      });
+      recordUnexpectedFailure(request, requestId, error, options);
     }
     // The envelope is the only place the code exists; the request row wants
     // it, and by `onResponse` the body is already on the wire.

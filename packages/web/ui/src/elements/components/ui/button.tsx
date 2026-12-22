@@ -1,10 +1,11 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
-import * as React from "react";
+import type * as React from "react";
 
 import { cn } from "../../lib/utils.js";
 
-// Every action variant has a persistent fill or border before interaction.
+// Every action variant has a persistent fill or border before interaction,
+// except `quiet`, the opt-in text-only variant for dense table toolbars.
 const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none cursor-pointer [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 motion-reduce:transition-none",
   {
@@ -18,6 +19,7 @@ const buttonVariants = cva(
         outlineBrand: "border border-brand bg-transparent text-brand hover:bg-brand/10 hover:text-brand",
         outlineDestructive:
           "border border-destructive bg-background text-destructive hover:bg-destructive/10 hover:text-destructive",
+        quiet: "bg-transparent text-muted-foreground hover:text-primary focus-visible:text-primary",
         secondary: "bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground",
       },
       size: {

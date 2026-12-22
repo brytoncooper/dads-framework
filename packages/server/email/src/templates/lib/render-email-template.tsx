@@ -2,10 +2,14 @@ import React from "react";
 import type { ReactElement } from "react";
 import { z } from "zod";
 
-import { EmailLayout, type EmailLayoutProps } from "./components/email-layout.js";
+import { EmailLayout, type EmailLayoutComponent, type EmailLayoutProps } from "./components/email-layout.js";
 import type { EmailBranding } from "./email-branding.js";
 import type { EmailTemplateDefinition } from "./email-template.js";
 import { createReactEmailDocumentRenderer, type EmailDocumentRenderer } from "./email-document-renderer.js";
+import { resolveEmailRenderOptions, type EmailTemplateRenderOptions } from "./email-render-options.js";
+import { EmailThemeProvider } from "./email-theme-context.js";
+import { layerEmailTheme } from "./email-theme-overrides.js";
+import { emailTheme, type EmailTheme } from "./email-theme.js";
 
 /**
  * One template plus one set of props becomes one message: the subject, the
@@ -26,17 +30,27 @@ export type RenderedEmail = {
   readonly text: string;
 };
 
-/** Builds a template renderer using a provider that produces both body formats. */
-export function createEmailTemplateRenderer(renderer: EmailDocumentRenderer): EmailTemplateRenderer {
+/**
+ * Builds a template renderer using a provider that produces both body formats.
+ * Branding given to one render replaces the composed branding, and its theme
+ * tokens win over the composed ones.
+ */
+export function createEmailTemplateRenderer(
+  renderer: EmailDocumentRenderer,
+  setup?: EmailBranding | EmailTemplateRenderOptions,
+): EmailTemplateRenderer {
+  const composed = resolveEmailRenderOptions(setup);
   return async (template, props, branding) => {
     const parsed = parseProps(template, props);
     const subject = template.subject(parsed);
     const preview = template.preview?.(parsed);
-    const document = buildDocument(template, parsed, {
+    const frame = {
       subject,
       ...(preview === undefined ? {} : { preview }),
-      branding,
-    });
+      branding: branding ?? composed.branding,
+    };
+    const theme = layerEmailTheme(emailTheme, composed.branding?.theme, composed.theme, branding?.theme);
+    const document = buildDocument(template, parsed, { frame, theme, layout: composed.layout });
     const { html, text } = await renderer.render(document);
     return {
       subject,
@@ -77,11 +91,29 @@ function parseProps<TProps extends z.ZodObject>(
   return parsed.data;
 }
 
-/** Every template renders inside the same frame; no template writes `<Html>`. */
+/** What surrounds a body in one render. */
+type Surroundings = {
+  readonly frame: Pick<EmailLayoutProps, "subject" | "preview" | "branding">;
+  readonly theme: EmailTheme;
+  readonly layout: EmailLayoutComponent | undefined;
+};
+
+/**
+ * The template's own layout wins, then the composed one, then `EmailLayout`.
+ * Under `"none"` the body is the whole document and only the theme is added.
+ */
 function buildDocument<TProps extends z.ZodObject>(
   template: EmailTemplateDefinition<TProps>,
   props: z.output<TProps>,
-  frame: Pick<EmailLayoutProps, "subject" | "preview" | "branding">,
+  { frame, theme, layout }: Surroundings,
 ): ReactElement {
-  return <EmailLayout {...frame}>{template.body(props)}</EmailLayout>;
+  const body = template.body(props);
+  if (template.layout === "none") return <EmailThemeProvider theme={theme}>{body}</EmailThemeProvider>;
+  const own = template.layout === "default" ? undefined : template.layout;
+  const Layout = own ?? layout ?? EmailLayout;
+  return (
+    <EmailThemeProvider theme={theme}>
+      <Layout {...frame}>{body}</Layout>
+    </EmailThemeProvider>
+  );
 }

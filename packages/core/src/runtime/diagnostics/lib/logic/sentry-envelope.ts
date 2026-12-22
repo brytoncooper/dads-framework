@@ -6,9 +6,10 @@
  * proved in one place:
  *
  * - **What is sent:** the exception's type, its message (with anything shaped
- *   like an email address replaced), its stack frames, the severity, the
- *   environment and release, the matched route pattern, the request id, the
- *   job name, the instance, and the user's id.
+ *   like an email address replaced), its stack frames, the same for each
+ *   error that caused it, a Postgres error's code and constraint name, the
+ *   severity, the environment and release, the matched route pattern, the
+ *   request id, the job name, the instance, and the user's id.
  * - **What is never sent:** a request body, a header, a cookie, a query
  *   string, a url, a user's name or email. `FaultEvent` does not carry the
  *   first five at all; a route pattern has any query cut off in case one was
@@ -18,7 +19,7 @@
  */
 
 import { severityOf, type FaultEvent } from "../diagnostics-reporter.js";
-import { describeException } from "./describe-exception.js";
+import { describeException, type DescribedCause, type DescribedException } from "./describe-exception.js";
 
 /** Where an envelope goes: the parts of a DSN, already checked. */
 export type SentryDestination = {
@@ -72,7 +73,6 @@ export function buildSentryEvent(event: FaultEvent, context: SentryEnvelopeConte
   const described = describeException(event.error);
   const severity = severityOf(event);
   const release = event.release ?? context.release;
-  const frames = parseStackFrames(described.stack);
 
   return {
     event_id: context.eventId,
@@ -84,19 +84,38 @@ export function buildSentryEvent(event: FaultEvent, context: SentryEnvelopeConte
     ...(release === undefined ? {} : { release }),
     ...(event.instanceId === undefined ? {} : { server_name: event.instanceId }),
     exception: {
-      values: [
-        {
-          type: described.type,
-          value: withoutEmails(described.message),
-          mechanism: { type: "generic", handled: severity !== "fatal" },
-          ...(frames.length === 0 ? {} : { stacktrace: { frames } }),
-        },
-      ],
+      values: exceptionValuesOf(described, severity !== "fatal"),
     },
     tags: tagsOf(event),
     fingerprint: [event.fingerprint ?? described.fingerprint],
     ...(event.actor === undefined ? {} : { user: { id: event.actor.id } }),
   };
+}
+
+/** The fault and its causes, oldest cause first, as Sentry expects a chain. */
+function exceptionValuesOf(described: DescribedException, handled: boolean): Record<string, unknown>[] {
+  return [
+    ...described.causes
+      .map((cause) => exceptionValueOf(cause, { type: "chained", handled: true, source: "cause" }))
+      .reverse(),
+    exceptionValueOf(described, { type: "generic", handled }),
+  ];
+}
+
+function exceptionValueOf(described: DescribedCause, mechanism: Record<string, unknown>): Record<string, unknown> {
+  const frames = parseStackFrames(described.stack);
+  return {
+    type: described.type,
+    value: withoutEmails(`${described.message}${postgresSuffix(described)}`),
+    mechanism,
+    ...(frames.length === 0 ? {} : { stacktrace: { frames } }),
+  };
+}
+
+function postgresSuffix({ postgres }: DescribedCause): string {
+  if (postgres === undefined) return "";
+  const constraint = postgres.constraint === undefined ? "" : `, constraint=${postgres.constraint}`;
+  return ` [code=${postgres.code}${constraint}]`;
 }
 
 function tagsOf(event: FaultEvent): Record<string, string> {

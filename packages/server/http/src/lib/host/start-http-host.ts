@@ -107,6 +107,7 @@ function buildHttpAppLimits(options: HttpHostOptions): Partial<HttpAppOptions> {
     ...(options.headersTimeoutMs === undefined ? {} : { headersTimeoutMs: options.headersTimeoutMs }),
     ...(options.idleSocketTimeoutMs === undefined ? {} : { idleSocketTimeoutMs: options.idleSocketTimeoutMs }),
     ...(options.keepAliveTimeoutMs === undefined ? {} : { keepAliveTimeoutMs: options.keepAliveTimeoutMs }),
+    ...(options.webSocketCloseGraceMs === undefined ? {} : { webSocketCloseGraceMs: options.webSocketCloseGraceMs }),
     ...(options.trustedProxyHops === undefined ? {} : { trustedProxyHops: options.trustedProxyHops }),
   };
 }

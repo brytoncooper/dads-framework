@@ -12,6 +12,7 @@ import {
   type RawRouteBlueprint,
   type RawRouteContext,
 } from "./define-raw-route.js";
+import { DEFAULT_WEB_SOCKET_CLOSE_GRACE_MS, UpgradedSockets } from "./upgraded-sockets.js";
 
 /**
  * `webSocketRoute`: the kit primitive for a WebSocket a client opens with a
@@ -30,8 +31,6 @@ import {
 
 /** The largest message a client may send; a channel's own messages are tiny. */
 const MAX_PAYLOAD_BYTES = 64 * 1024;
-/** Close code for a server going away (deploy, shutdown). */
-const GOING_AWAY = 1001;
 
 /** One open socket, as a route handler sees it. Text frames only. */
 export type WebSocketConnection = {
@@ -69,12 +68,9 @@ type PendingUpgrade = {
   readonly socket: Duplex;
   readonly head: Buffer;
   /** The app's sockets, closed when the app closes. */
-  readonly app: AppSockets;
+  readonly app: UpgradedSockets;
   claimed: boolean;
 };
-
-/** One app's open sockets, and whether it has begun closing. */
-type AppSockets = { readonly open: Set<WebSocket>; closing: boolean };
 
 /** Every path a `webSocketRoute` declared, so the app knows a mounted route is one. */
 const webSocketPaths = new Set<string>();
@@ -132,13 +128,7 @@ export function webSocketRoute(config: WebSocketRouteConfig): RawRouteBlueprint 
             });
             socket.terminate();
           });
-          if (pending.app.closing) {
-            socket.close(GOING_AWAY, "server closing");
-            return;
-          }
-          pending.app.open.add(socket);
-          socket.once("close", () => pending.app.open.delete(socket));
-          onOpen(connectionOver(socket));
+          if (pending.app.admit(socket)) onOpen(connectionOver(socket));
         });
       };
       await config.handler({ ...ctx, accept });
@@ -149,13 +139,15 @@ export function webSocketRoute(config: WebSocketRouteConfig): RawRouteBlueprint 
 /**
  * Routes upgrade requests through Fastify, once per app. A request no
  * WebSocket route claims gets its normal answer (a 404, a 401) written to
- * the socket, which then closes. Every socket still open when the app
- * closes is closed with 1001.
+ * the socket, which then closes. When the app closes, every open WebSocket is
+ * closed with 1001, and any upgraded connection still open after
+ * `closeGraceMs` (default 2 s) is destroyed, so a peer that never hangs up
+ * cannot hold the shutdown.
  */
-export function acceptWebSocketUpgrades(app: FastifyInstance): void {
+export function acceptWebSocketUpgrades(app: FastifyInstance, options: { readonly closeGraceMs?: number } = {}): void {
   if (appsAcceptingUpgrades.has(app.server)) return;
   appsAcceptingUpgrades.add(app.server);
-  const sockets: AppSockets = { open: new Set(), closing: false };
+  const sockets = new UpgradedSockets(options.closeGraceMs ?? DEFAULT_WEB_SOCKET_CLOSE_GRACE_MS);
 
   app.server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const pending: PendingUpgrade = {
@@ -165,6 +157,7 @@ export function acceptWebSocketUpgrades(app: FastifyInstance): void {
       claimed: false,
     };
     pendingUpgrades.set(request, pending);
+    sockets.track(socket);
     socket.on("error", () => socket.destroy());
     const response = new ServerResponse(request);
     response.assignSocket(asNetSocket(socket));
@@ -173,14 +166,7 @@ export function acceptWebSocketUpgrades(app: FastifyInstance): void {
     });
     app.routing(request, response);
   });
-  app.addHook("preClose", (done) => {
-    // A socket accepted from here on is closed at once, too.
-    sockets.closing = true;
-    for (const client of sockets.open) {
-      client.close(GOING_AWAY, "server closing");
-    }
-    done();
-  });
+  app.addHook("preClose", () => sockets.drain());
 }
 
 function connectionOver(socket: WebSocket): WebSocketConnection {

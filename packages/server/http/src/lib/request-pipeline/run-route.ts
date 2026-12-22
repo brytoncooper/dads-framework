@@ -47,6 +47,7 @@ export function runRoute(
       params: request.params,
       query: request.query,
       body: request.body,
+      headers: request.headers,
       subject: decision.subject,
       authenticatedSubject: decision.authenticatedSubject,
       requestId: requestIdOf(request),

@@ -17,23 +17,30 @@
  * it", which is a different question and not this one.
  */
 
-import { countAuthorizationCheck, countDatabaseQuery } from "./request-work-tally.js";
+import { asAuthorizationCall, captureDatabaseQueryCharge, countAuthorizationCheck } from "./request-work-tally.js";
 
 /** Charges one database statement to the current request, if there is one. */
 export async function chargeDatabaseQuery<T>(work: () => Promise<T> | T): Promise<T> {
+  const charge = captureDatabaseQueryCharge();
   const startedAt = performance.now();
   try {
     return await work();
   } finally {
-    countDatabaseQuery(performance.now() - startedAt);
+    charge(performance.now() - startedAt);
   }
 }
 
-/** Charges one authorization call to the current request, if there is one. */
+/**
+ * Charges one authorization call to the current request, if there is one.
+ *
+ * An authorization backend may answer from the same database the application
+ * uses. Those statements are not charged as queries, so a permission check
+ * costs the request one check rather than one check and several queries.
+ */
 export async function chargeAuthorizationCheck<T>(work: () => Promise<T> | T): Promise<T> {
   const startedAt = performance.now();
   try {
-    return await work();
+    return await asAuthorizationCall(work);
   } finally {
     countAuthorizationCheck(performance.now() - startedAt);
   }

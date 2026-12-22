@@ -1,3 +1,5 @@
+import type { AudienceRequirement } from "../audience.js";
+
 /**
  * Route capabilities — the kit's answer to middleware (design locked with
  * Bryton, 2026-07-09): NAMED, TYPED fields instead of anonymous hook
@@ -61,6 +63,13 @@ export type CloudOnlyRouteLabel =
       readonly ticket: `${string}-${number}`;
     };
 
+/**
+ * Whether a write runs while a staff member is signed in as the user.
+ *   refused  answers 403 IMPERSONATION_REFUSED before the handler runs
+ *   allowed  runs it, for a route under a group or app that refuses
+ */
+export type WhileImpersonating = "refused" | "allowed";
+
 export type RouteCapabilities = {
   /**
    * Per-caller request budget, enforced after access (a denied caller never
@@ -75,6 +84,22 @@ export type RouteCapabilities = {
    * for the routes that start, change and end the preview itself.
    */
   readonly writesDuringFeaturePreview?: "allowed";
+  /**
+   * Refuse this route's writes while a staff member is signed in as the user,
+   * as `SubjectResolver.resolveWithMethod` reports it. For routes that change
+   * the user's own account or sign-in, or that mint a long-lived credential.
+   * Reads are never refused, and an SSE or WebSocket route is a GET, so it
+   * counts as one. Unset on every rung means allowed.
+   */
+  readonly whileImpersonating?: WhileImpersonating;
+  /**
+   * Who this route is for. The caller must be in one of the named audiences,
+   * as `SubjectResolver.resolveWithMethod` reports them, or gets the same 404
+   * as a failed permission check. It narrows `access` and never replaces it.
+   * Resolved from the route or its group only; the app rung never supplies it
+   * (registration throws), nor may a public route declare it.
+   */
+  readonly audience?: AudienceRequirement;
   /**
    * The named machine credential this route accepts INSTEAD of user
    * sessions: its caller resolves only through

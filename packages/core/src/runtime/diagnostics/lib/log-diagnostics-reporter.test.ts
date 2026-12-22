@@ -111,6 +111,23 @@ describe("LogDiagnosticsReporter", () => {
 
     expect(log.entries[0]).not.toHaveProperty("requestId");
     expect(log.entries[0]).not.toHaveProperty("jobName");
+    expect(log.entries[0]).not.toHaveProperty("causes");
+    expect(log.entries[0]).not.toHaveProperty("postgres");
+  });
+
+  it("writes what caused the fault, with the Postgres code and constraint", () => {
+    const log = recordingLog();
+    const driverError = Object.assign(new Error("duplicate key"), { code: "23505", constraint: "account_name_uq" });
+    const reporter = new LogDiagnosticsReporter(log);
+    reporter.captureException({ error: new Error("query failed", { cause: driverError }), source: "request" });
+    reporter.captureException({ error: driverError, source: "request" });
+
+    const postgres = { code: "23505", constraint: "account_name_uq" };
+    expect(log.entries[0]).toMatchObject({
+      message: "query failed",
+      causes: [{ type: "Error", message: "duplicate key", stack: driverError.stack, postgres }],
+    });
+    expect(log.entries[1]).toMatchObject({ message: "duplicate key", postgres });
   });
 
   it("does not throw when the fault itself is hostile", () => {

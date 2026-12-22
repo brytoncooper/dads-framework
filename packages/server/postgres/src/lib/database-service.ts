@@ -5,8 +5,8 @@ import {
   createPostgresConnection,
   type CreatePostgresConnectionOptions,
   type PostgresConnection,
-  type PostgresPoolErrorLog,
 } from "./create-postgres-connection.js";
+import type { PostgresPoolErrorLog } from "./pool-lifecycle.js";
 
 /** The PostgreSQL connection pool handle exposed by `createPostgresConnection`. */
 export type PgPool = PostgresConnection["pool"];

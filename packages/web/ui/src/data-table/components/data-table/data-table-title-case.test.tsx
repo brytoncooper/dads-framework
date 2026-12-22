@@ -65,7 +65,7 @@ const SORTED_STATE: DataTableState = {
   sort: [{ id: "name", desc: false }],
 };
 
-/** The command menu measures itself in browsers; jsdom has no observer. */
+/** The option list measures itself in browsers; jsdom has no observer. */
 class ResizeObserverStub {
   observe(): undefined {
     return undefined;

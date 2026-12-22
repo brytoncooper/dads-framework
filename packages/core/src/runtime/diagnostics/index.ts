@@ -18,4 +18,5 @@ export {
 } from "./lib/create-diagnostics-reporter.js";
 export { LogDiagnosticsReporter, type DiagnosticsLog } from "./lib/log-diagnostics-reporter.js";
 export { NoneDiagnosticsReporter } from "./lib/none-diagnostics-reporter.js";
-export { describeException, type DescribedException } from "./lib/logic/describe-exception.js";
+export { describeException, type DescribedCause, type DescribedException } from "./lib/logic/describe-exception.js";
+export type { PostgresErrorMetadata } from "./lib/logic/postgres-error-metadata.js";

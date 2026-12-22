@@ -20,7 +20,20 @@ provides the provider conformance suite.
 ## What it refuses to do
 
 The disk driver rejects invalid object keys and refuses writes that would
-put the volume below its configured free-space floor.
+put the volume below its free-space floor.
+
+## Disk space and leftovers
+
+`minFreeBytes` sets the bytes that must stay free after a write. It defaults
+to the larger of 2 GiB or 5% of the volume. A write below the floor throws
+`SiteDiskLow`. Pass `freeSpace` to replace the `fs.statfs` reading, for
+example in tests.
+
+A `DiskDirectTransferStorage` completion that does not land leaves no new
+metadata or sidecar, and an object already at the key keeps its bytes and
+metadata. The first `checkWritable` call in a process removes temporary files,
+sidecars and metadata files that have no object and are more than ten minutes
+old.
 
 ## Try it
 
@@ -94,6 +107,9 @@ Install `@aws-sdk/client-s3` for S3 requests and
 operation needs them. If a required package is missing, the operation
 reports which package to install.
 
+The package can be bundled to CommonJS with esbuild. To bundle an app that
+does not install the SDKs, keep them external with `--external:@aws-sdk/*`.
+
 ## Download delivery
 
 Install `@aws-sdk/cloudfront-signer` when configuring CloudFront signing.
@@ -108,6 +124,8 @@ URL includes the public path prefix; callers use returned URLs unchanged. Native
 CloudFront signatures cover the exact object path and optional `download`
 filename query. The signer accepts published keys only, rejects `quarantine/`,
 and limits link validity to one hour. Its clock is injected.
+`CloudFrontDownloadSigner.sign` returns a promise; a refused key or expiry
+rejects it.
 
 Uploads, object verification and server reads retain the configured S3 client.
 Without the download signer, local MinIO and staged AWS environments retain S3

@@ -153,4 +153,36 @@ describe("split button", () => {
     expect(caret.getAttribute("data-variant")).toBe("outlineDestructive");
     expect(caret.getAttribute("data-size")).toBe("icon-sm");
   });
+
+  it("wraps outline buttons in one bordered card frame and raises focused halves", () => {
+    const { container } = render(
+      <SplitButton onClick={vi.fn()} items={items()} disabled>
+        Edit
+      </SplitButton>,
+    );
+    const root = container.querySelector('[data-slot="split-button"]');
+    const primary = screen.getByRole("button", { name: "Edit" });
+    const caret = screen.getByRole("button", { name: "More actions" });
+
+    expect(root?.getAttribute("data-disabled")).toBe("true");
+    expect(root?.className).toContain("border-input");
+    expect(root?.className).toContain("data-[disabled]:opacity-50");
+    expect(primary.className).toContain("focus-visible:z-10");
+    expect(primary.className).toContain("border-0");
+    expect(primary.className).toContain("disabled:opacity-100");
+    expect(caret.className).toContain("focus-visible:z-10");
+    expect(caret.className).toContain("border-l");
+    expect(caret.className).toContain("disabled:opacity-100");
+  });
+
+  it("omits negative margin seam overlap on the quiet variant", () => {
+    render(
+      <SplitButton onClick={vi.fn()} items={items()} variant="quiet">
+        Edit
+      </SplitButton>,
+    );
+
+    const caret = screen.getByRole("button", { name: "More actions" });
+    expect(caret.className).not.toContain("-ml-px");
+  });
 });

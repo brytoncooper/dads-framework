@@ -89,6 +89,12 @@ describe("auditActorSchema", () => {
     expect(auditActorSchema.safeParse({ kind: "user", id: "user-1", requestId: "" }).success).toBe(false);
   });
 
+  it.each(["", "x".repeat(256)])("rejects an impersonation id that names nothing or overflows", (impersonationId) => {
+    expect(
+      auditActorSchema.safeParse({ kind: "staff", id: "staff-1", requestId: REQUEST_ID, impersonationId }).success,
+    ).toBe(false);
+  });
+
   it("rejects a reason longer than the column admits", () => {
     expect(
       auditActorSchema.safeParse({
@@ -108,8 +114,11 @@ describe("serializeAuditActor and parseAuditActor", () => {
       id: "org-1/account-1",
       requestId: REQUEST_ID,
       reason: "bulk import",
+      supportSessionId: "support-1",
+      onBehalfOfUserId: "user-1",
       clientId: "client-1",
       clientName: "Claude",
+      impersonationId: "impersonation-1",
     };
 
     expect(parseAuditActor(serializeAuditActor(actor))).toEqual(actor);
@@ -156,6 +165,19 @@ describe("serializeAuditActor and parseAuditActor", () => {
       clientId: "client-1",
       clientName: "ChatGPT",
     });
+  });
+
+  it("stores a staff impersonation under the keys the trigger reads", () => {
+    const actor: AuditActor = {
+      kind: "staff",
+      id: "staff-1",
+      requestId: REQUEST_ID,
+      supportSessionId: "support-1",
+      onBehalfOfUserId: "user-1",
+      impersonationId: "impersonation-1",
+    };
+
+    expect(storedFields(serializeAuditActor(actor))).toEqual(actor);
   });
 
   it.each([

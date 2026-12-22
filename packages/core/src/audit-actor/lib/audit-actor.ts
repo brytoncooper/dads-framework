@@ -31,6 +31,10 @@ export const auditActorSchema = z.strictObject({
   id: z.string(),
   requestId: z.string().min(1),
   reason: z.string().max(512).optional(),
+  /** The support session this write ran under. Absent outside one. */
+  supportSessionId: z.string().optional(),
+  /** The user a staff member acted for, while `id` stays the staff member's. */
+  onBehalfOfUserId: z.string().optional(),
   /**
    * The OAuth client a person acted through (an MCP client such as Claude or
    * ChatGPT): its registered client id, and the name it registered under at
@@ -38,19 +42,30 @@ export const auditActorSchema = z.strictObject({
    */
   clientId: z.string().max(255).optional(),
   clientName: z.string().max(255).optional(),
+  /**
+   * The staff impersonation this write ran under: a staff member signed in as
+   * the user `onBehalfOfUserId` names. Absent for every other caller.
+   */
+  impersonationId: z.string().min(1).max(255).optional(),
 });
 
 export type AuditActor = z.infer<typeof auditActorSchema>;
 
-/** Serialize the actor using the field names consumed by the trigger. */
+/**
+ * Serialize the actor using the field names consumed by the trigger. Absent
+ * optionals are omitted, because `JSON.stringify` drops `undefined`.
+ */
 export function serializeAuditActor(actor: AuditActor): string {
   return JSON.stringify({
     kind: auditActorKindSchema.parse(actor.kind),
     id: actor.id,
     requestId: actor.requestId,
     reason: actor.reason,
+    supportSessionId: actor.supportSessionId,
+    onBehalfOfUserId: actor.onBehalfOfUserId,
     clientId: actor.clientId,
     clientName: actor.clientName,
+    impersonationId: actor.impersonationId,
   });
 }
 

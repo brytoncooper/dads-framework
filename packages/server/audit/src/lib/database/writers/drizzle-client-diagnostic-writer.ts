@@ -1,10 +1,11 @@
-import { lt } from "drizzle-orm";
+import { inArray, lt } from "drizzle-orm";
 
 import type { DrizzleHandle } from "@dads-framework/postgres";
 
 import { clientDiagnosticEvents } from "../generated-tables/client-diagnostic-events.tables.js";
 import type { ClientDiagnosticWriter } from "./client-diagnostic-writer.interface.js";
 import { type ClientDiagnosticRow } from "./client-diagnostic-writer.interface.js";
+import { deleteInBatches, type PruneBatchOptions } from "./delete-in-batches.js";
 
 /** Drizzle adapter for client diagnostic storage and its retention sweep. */
 export class DrizzleClientDiagnosticWriter implements ClientDiagnosticWriter {
@@ -40,11 +41,19 @@ export class DrizzleClientDiagnosticWriter implements ClientDiagnosticWriter {
     return written.length;
   }
 
-  async deleteRecordedBefore(cutoff: Date): Promise<number> {
-    const deleted = await this.db
-      .delete(clientDiagnosticEvents)
-      .where(lt(clientDiagnosticEvents.recordedAt, cutoff))
-      .returning({ id: clientDiagnosticEvents.id });
-    return deleted.length;
+  async deleteRecordedBefore(cutoff: Date, options?: PruneBatchOptions): Promise<number> {
+    return deleteInBatches(async (limit) => {
+      const batch = this.db
+        .select({ id: clientDiagnosticEvents.id })
+        .from(clientDiagnosticEvents)
+        .where(lt(clientDiagnosticEvents.recordedAt, cutoff))
+        .orderBy(clientDiagnosticEvents.recordedAt)
+        .limit(limit);
+      const deleted = await this.db
+        .delete(clientDiagnosticEvents)
+        .where(inArray(clientDiagnosticEvents.id, batch))
+        .returning({ id: clientDiagnosticEvents.id });
+      return deleted.length;
+    }, options);
   }
 }

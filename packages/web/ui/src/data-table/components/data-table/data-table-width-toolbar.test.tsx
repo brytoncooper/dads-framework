@@ -1,8 +1,8 @@
 /**
  * What: no DataTable column is ever hidden by screen width. Wide screens pin
  * the identifying and actions columns and keep every other column; the reader
- * alone hides columns through the Columns menu, remembered per table and
- * announced with a Show All note; phones render every row as a card that opens
+ * alone hides columns through the Settings menu, remembered per table and
+ * counted on its button; phones render every row as a card that opens
  * its record on tap, or, with no record link, expands in place to every field
  * (reader-hidden ones included), and a phone toolbar keeps the primary controls
  * and search in view beside one Filters button whose sheet holds the rest,
@@ -64,17 +64,17 @@ describe("DataTable toolbar on wide screens", () => {
     ).toEqual(["Search Tickets", "Pick Dates"]);
     expect(screen.queryByRole("button", { name: /Filters/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Inbound" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Columns" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeDefined();
   });
 
-  it("puts the search, then a pill per filter group, then the caller's menus, then Columns", () => {
+  it("puts the search, then a pill per filter group, then the caller's menus, then Settings", () => {
     const { container } = render(<TypedLoadsTable addFilter={<Button type="button">Add Filter</Button>} />);
 
     const actions = container.querySelector('[data-slot="data-table-toolbar-actions"]');
     expect(
       [...(actions?.children ?? [])].map((child) => child.getAttribute("aria-label") ?? child.textContent),
     ).toEqual(["Search Tickets", "Type", "Add Filter"]);
-    expect(screen.getByRole("button", { name: "Columns" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeDefined();
     expect(screen.queryByRole("group", { name: "Applied Filters" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Type" }));
@@ -111,7 +111,7 @@ describe("DataTable with a caller frame", () => {
     stubViewport({ phone: false });
   });
 
-  it("keeps the edge fade inside the caller's frame and shows it while columns lie past the right edge", () => {
+  it("marks the overflow and offers a scroll cue and a focusable scroller while columns lie past the right edge", () => {
     function FramedTable() {
       const { table } = useDataTable({
         data: LOADS,
@@ -122,12 +122,14 @@ describe("DataTable with a caller frame", () => {
     }
     const { container } = render(<FramedTable />);
     const frame = container.querySelector<HTMLElement>('[data-slot="data-table-content"]');
+    const tableFrame = container.querySelector<HTMLElement>('[data-slot="table-frame"]');
     const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]');
-    const rightFade = container.querySelector<HTMLElement>('[data-slot="table-edge-fade"][data-edge="right"]');
-    if (!frame || !scroller || !rightFade) throw new Error("Expected a framed table.");
+    if (!frame || !tableFrame || !scroller) throw new Error("Expected a framed table.");
 
     expect(frame.className).toContain("rounded-xl");
-    expect(frame.contains(rightFade)).toBe(true);
+    expect(container.querySelector('[data-slot="table-edge-fade"]')).toBeNull();
+    expect(tableFrame.hasAttribute("data-overflow-right")).toBe(false);
+    expect(container.querySelector('[data-slot="data-table-scroll-cue"]')).toBeNull();
 
     for (const [name, value] of Object.entries({
       scrollLeft: 0,
@@ -138,6 +140,12 @@ describe("DataTable with a caller frame", () => {
     }
     fireEvent.scroll(scroller);
 
-    expect(rightFade.hasAttribute("data-visible")).toBe(true);
+    expect(tableFrame.hasAttribute("data-overflow-right")).toBe(true);
+    const cues = [...container.querySelectorAll<HTMLElement>('[data-slot="data-table-scroll-cue"]')];
+    expect(cues.map((cue) => cue.getAttribute("aria-label"))).toEqual(["Scroll Table Right"]);
+    expect(cues[0]?.tabIndex).toBe(-1);
+    expect(screen.getByRole("region", { name: "Table, Scrolls Sideways" })).toBe(scroller);
+    expect(scroller.tabIndex).toBe(0);
+    expect(scroller.className).toContain("focus-visible:ring-2");
   });
 });

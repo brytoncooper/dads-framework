@@ -62,7 +62,7 @@ export function DataTableFilterItem<TData>({
   const operatorListboxId = `${filterItemId}-operator-listbox`;
   const inputId = `${filterItemId}-input`;
 
-  const filterOperators = getFilterOperators(filter.variant);
+  const filterOperators = getFilterOperators(filter.variant, column?.columnDef.meta?.operators);
   const selectedOperator = filterOperators.find((operator) => operator.value === filter.operator);
 
   const onItemKeyDown = React.useCallback(
@@ -165,7 +165,7 @@ export function DataTableFilterItem<TData>({
                         onFilterUpdate(filter.filterId, {
                           id: column.id,
                           variant,
-                          operator: getDefaultFilterOperator(variant),
+                          operator: getDefaultFilterOperator(variant, column.columnDef.meta?.operators),
                           value: "",
                         });
 

@@ -130,6 +130,7 @@ export function ExampleTable({
   columns = COLUMNS,
   rows = ROWS,
   rowGroupOf,
+  ...frame
 }: {
   readonly initialState?: DataTableState;
   readonly isUpdating?: boolean;
@@ -141,6 +142,8 @@ export function ExampleTable({
   readonly columns?: ColumnDef<ExampleRow>[];
   readonly rows?: ExampleRow[];
   readonly rowGroupOf?: DataTableRowGroupOf<ExampleRow>;
+  readonly fillsViewport?: boolean;
+  readonly contentHeader?: React.ReactNode;
 }) {
   const [state, setState] = React.useState(initialState);
   const { table } = useDataTable({
@@ -158,6 +161,7 @@ export function ExampleTable({
       table={table}
       isUpdating={isUpdating}
       withSelectionStatus={enableRowSelection}
+      {...frame}
       {...withRowGrouping(rowGroupOf)}
     >
       {withToolbar && (

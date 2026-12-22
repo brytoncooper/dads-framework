@@ -10,6 +10,16 @@ export {
 export { saveArrayBufferAsFile } from "./lib/save-blob.js";
 export { updateWorkbookCells, type WorkbookCellUpdate } from "./lib/update-workbook.js";
 export type {
+  WorkbookGridBorder,
+  WorkbookGridCell,
+  WorkbookGridCellStyle,
+  WorkbookGridFormula,
+  WorkbookGridSheetSpec,
+  WorkbookPrintMargins,
+  WorkbookPrintSetup,
+} from "./lib/workbook-grid-spec.js";
+export type { WorkbookReadOptions, WorkbookWriteOptions } from "./lib/workbook-metadata-sheet.js";
+export type {
   WorkbookColumn,
   WorkbookInstruction,
   WorkbookInstructionSheetSpec,

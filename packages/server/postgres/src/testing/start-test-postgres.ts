@@ -50,6 +50,8 @@ export type StartTestPostgresOptions = {
    * them under its `SHARED_TEST_POSTGRES_MAX_CONNECTIONS`.
    */
   readonly maxConnections?: number;
+  /** The session setting the migrated audit trigger reads. Defaults to `dads.audit_actor`. */
+  readonly auditActorSettingName?: string;
 };
 
 /**

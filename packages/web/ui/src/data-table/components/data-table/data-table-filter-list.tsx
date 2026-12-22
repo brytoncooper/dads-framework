@@ -68,7 +68,7 @@ export function DataTableFilterList<TData>({
         id: column.id,
         value: "",
         variant,
-        operator: getDefaultFilterOperator(variant),
+        operator: getDefaultFilterOperator(variant, column.columnDef.meta?.operators),
         filterId: generateId({ length: 8 }),
       },
     ]);

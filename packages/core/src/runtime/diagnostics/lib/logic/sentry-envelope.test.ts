@@ -166,6 +166,37 @@ describe("buildSentryEvent", () => {
 
     expect(serialized).not.toContain("customer-private-value");
   });
+
+  it("chains causes oldest first, with the Postgres code and constraint and never the detail", () => {
+    const driverError = Object.assign(new Error('duplicate key value violates unique constraint "account_email_uq"'), {
+      code: "23505",
+      constraint: "account_email_uq",
+      detail: "Key (email)=(jane.doe@example.com) already exists.",
+    });
+    const event = buildSentryEvent(
+      { error: new TypeError("query failed", { cause: driverError }), source: "process" },
+      CONTEXT,
+    );
+
+    expect(event["exception"]).toMatchObject({
+      values: [
+        {
+          type: "Error",
+          value:
+            'duplicate key value violates unique constraint "account_email_uq" [code=23505, constraint=account_email_uq]',
+          mechanism: { type: "chained", handled: true, source: "cause" },
+        },
+        { type: "TypeError", value: "query failed", mechanism: { type: "generic", handled: false } },
+      ],
+    });
+    expect(JSON.stringify(event)).not.toContain("already exists");
+  });
+
+  it("replaces an email address in a cause's message too", () => {
+    const error = new Error("lookup failed", { cause: new Error("no account for jane.doe@example.com") });
+
+    expect(JSON.stringify(buildSentryEvent({ error, source: "request" }, CONTEXT))).not.toContain("jane.doe");
+  });
 });
 
 describe("parseStackFrames", () => {

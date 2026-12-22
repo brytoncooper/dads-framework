@@ -227,6 +227,22 @@ describe("cross-domain reference check (integration)", () => {
     ]);
   });
 
+  it("checks under a statement timeout of its own and leaves the connection's as it was", async () => {
+    const readTimeout = async () => {
+      const { rows } = await postgres.pool.query<{ statement_timeout: string }>("SHOW statement_timeout");
+      return rows;
+    };
+    const before = await readTimeout();
+    await seedDocument(postgres, { ownerId: ABSENT_OWNER });
+
+    const findings = await checkCrossDomainReferences(postgres.pool, [DOCUMENT_OWNER], {
+      statementTimeoutMs: 300_000,
+    });
+
+    expect(findings.map((finding) => finding.sampleIds)).toEqual([[ABSENT_OWNER]]);
+    expect(await readTimeout()).toEqual(before);
+  });
+
   it("refuses a declaration the database cannot answer", async () => {
     await expect(
       checkCrossDomainReferences(postgres.pool, [{ ...DOCUMENT_OWNER, consumerColumn: "owner_id_renamed_away" }]),

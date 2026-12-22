@@ -7,10 +7,18 @@
  */
 import { SAMPLE_LIMIT } from "../cross-domain-reference.js";
 import type { CrossDomainReference, DanglingReferenceFinding, ReferenceFilter } from "../cross-domain-reference.js";
+import {
+  withStatementTimeout,
+  type CrossDomainReferencePool,
+  type CrossDomainReferenceQueryClient,
+} from "./statement-timeout.js";
 
-/** Executes the reconciliation query through an application-owned connection. */
-export type CrossDomainReferenceQueryClient = {
-  query(text: string, values: string[]): Promise<{ readonly rows: readonly unknown[] }>;
+export type CheckCrossDomainReferencesOptions = {
+  /**
+   * How long each reference's query may run, such as `300_000` for a full
+   * scan of large tables. Absent leaves the connection's own timeout in force.
+   */
+  readonly statementTimeoutMs?: number | undefined;
 };
 
 /** One dangling value and how often it occurs, as the grouped query returns it. */
@@ -34,14 +42,28 @@ const SAFE_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
  * organization or facility is not dangling — ADR-0023 keeps referenced
  * registry rows archived rather than removed, and status/scope validation
  * belongs to the accepting mutation, not to reconciliation.
+ *
+ * With `statementTimeoutMs`, each reference is checked in a short transaction
+ * of its own, which takes a pool rather than a bare query client.
  */
 export async function checkCrossDomainReferences(
   pool: CrossDomainReferenceQueryClient,
   references: readonly CrossDomainReference[],
+): Promise<readonly DanglingReferenceFinding[]>;
+export async function checkCrossDomainReferences(
+  pool: CrossDomainReferencePool,
+  references: readonly CrossDomainReference[],
+  options: CheckCrossDomainReferencesOptions,
+): Promise<readonly DanglingReferenceFinding[]>;
+export async function checkCrossDomainReferences(
+  pool: CrossDomainReferenceQueryClient,
+  references: readonly CrossDomainReference[],
+  { statementTimeoutMs }: CheckCrossDomainReferencesOptions = {},
 ): Promise<readonly DanglingReferenceFinding[]> {
+  const client = statementTimeoutMs === undefined ? pool : withStatementTimeout(pool, statementTimeoutMs);
   const findings: DanglingReferenceFinding[] = [];
   for (const reference of references) {
-    const dangling = await findDanglingValues(pool, reference);
+    const dangling = await findDanglingValues(client, reference);
     if (dangling.length === 0) continue;
     findings.push({
       reference,
@@ -61,13 +83,13 @@ export async function checkCrossDomainReferences(
  * has to say which row went stale.
  */
 async function findDanglingValues(
-  pool: CrossDomainReferenceQueryClient,
+  client: CrossDomainReferenceQueryClient,
   reference: CrossDomainReference,
 ): Promise<readonly DanglingValue[]> {
   const { text, values } = buildDanglingValueQuery(reference);
   let rows: readonly unknown[];
   try {
-    ({ rows } = await pool.query(text, [...values]));
+    ({ rows } = await client.query(text, [...values]));
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(

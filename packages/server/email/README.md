@@ -146,6 +146,147 @@ the envelope translation lives in the pure `logic/build-mailgun-form.ts`, and
 `fetch` is injected so the tests read the exact request rather than a vendor's
 mock.
 
+## Templates
+
+`@dads-framework/email/templates` renders a declared template to a subject, HTML
+and plain text. Install its optional peers with
+`npm install @react-email/components @react-email/render react react-dom zod`.
+With no configuration, every template renders inside `EmailLayout` with the
+default `emailTheme`. Customize as far as the message needs.
+
+### 1. Replace theme tokens
+
+Name only the tokens that differ. `color`, `font`, `fontSize`, `lineHeight`,
+`space` and `radius` merge token by token; `cardWidth` and `contentWidth` are
+numbers.
+
+```tsx
+import {
+  createEmailTemplateRegistry,
+  createEmailTemplateRenderer,
+  createReactEmailDocumentRenderer,
+  type EmailTemplateRenderOptions,
+} from "@dads-framework/email/templates";
+
+const options: EmailTemplateRenderOptions = {
+  branding: { headerLogo: { src: "https://app.example/logo.png", alt: "Example", width: 120, height: 24 } },
+  theme: { color: { primary: "#112233", link: "#223344" }, cardWidth: 520 },
+};
+
+const registry = createEmailTemplateRegistry(templates, options);
+const render = createEmailTemplateRenderer(createReactEmailDocumentRenderer(), options);
+```
+
+The registry applies the options to its sample renders, and `render` applies
+them to real sends. Bind the latter to delivery:
+
+```ts
+import type { RenderEmailTemplate } from "@dads-framework/email/delivery";
+
+const renderForDelivery: RenderEmailTemplate = (template, props) => {
+  const definition = registry.find(template.name)?.definition;
+  if (definition === undefined) throw new Error(`Unknown email template: ${template.name}`);
+  return render(definition, props);
+};
+```
+
+A theme may also travel with branding (`{ headerLogo, theme }`), including the
+third argument of one render. Where several name the same token, the render's
+branding wins over `options.theme`, which wins over `options.branding.theme`.
+
+In your own components, read the tokens in force with `useEmailTheme()`. It is a
+React hook, so call it inside a component, not directly in a template's
+`body()`. `mergeEmailTheme(overrides)` returns the frozen merged theme, and
+`EmailThemeProvider` applies overrides to a part of a document.
+
+A few sizes are fixed in the built-in components and do not follow the tokens:
+the 15px button label and body copy, 13px fine print, 12px badge, and the
+heading's 30px line. `EmailLayout` does not read `contentWidth`.
+
+### 2. Replace the outer layout
+
+An `EmailLayoutComponent` receives `subject`, `preview`, `branding` and
+`children`, and writes the whole document. State it once in the options, or set
+`layout` on one template, which wins.
+
+```tsx
+import { Body, Head, Html, Preview } from "@react-email/components";
+import { useEmailTheme, type EmailLayoutComponent } from "@dads-framework/email/templates";
+
+const PlainLayout: EmailLayoutComponent = ({ subject, preview, children }) => {
+  const { color, font } = useEmailTheme();
+  return (
+    <Html lang="en">
+      <Head>
+        <title>{subject}</title>
+      </Head>
+      {preview === undefined ? null : <Preview>{preview}</Preview>}
+      <Body style={{ backgroundColor: color.card, fontFamily: font.sans }}>{children}</Body>
+    </Html>
+  );
+};
+
+const registry = createEmailTemplateRegistry(templates, { layout: PlainLayout });
+```
+
+### 3. Write the whole document
+
+With `layout: "none"`, `body` is the document. Nothing frames it, so it writes
+its own `<Html>`, `<Head>`, `<Preview>` and `<Body>`, and takes anything else it
+needs, logos included, from its props. The theme, the registry checks and
+delivery work as for any template.
+
+```tsx
+import { Body, Head, Html, Text } from "@react-email/components";
+import { defineEmailTemplate } from "@dads-framework/email/templates";
+import { z } from "zod";
+
+export const receiptTemplate = defineEmailTemplate({
+  name: "orders.receipt",
+  description: "Confirms a paid order to the customer who placed it.",
+  layout: "none",
+  props: z.object({ orderNumber: z.string().meta({ description: "The paid order" }) }),
+  subject: ({ orderNumber }) => `Receipt for ${orderNumber}`,
+  body: ({ orderNumber }) => (
+    <Html lang="en">
+      <Head />
+      <Body>
+        <Text>Order {orderNumber} is paid.</Text>
+      </Body>
+    </Html>
+  ),
+  samples: { default: { orderNumber: "SO-10428" } },
+});
+```
+
+## Filtering the outbound log
+
+`DrizzleOutboundEmailLog.list` takes a `columnFilter` over `templateName`,
+`status`, `createdAt`, `sendAt` and `sentAt`. It narrows both the page and its
+total, and is ANDed with `recipient`, so an `or` join never widens that search.
+
+Spread `outboundEmailColumnFilters.queryShape` into the list contract, then
+parse the validated `filters` string:
+
+```ts
+import { outboundEmailColumnFilters } from "@dads-framework/email/delivery";
+
+const page = await log.list({
+  columnFilter: {
+    clauses: outboundEmailColumnFilters.parse("status.inArray.sent,failed*templateName.iLike.receipt"),
+    joinOperator: query.joinOperator,
+  },
+  offset: 0,
+  limit: 25,
+});
+```
+
+Status values are the stored lower-case ones. A date compares as an instant, so
+`createdAt.eq.2026-11-04` means exactly that day's UTC midnight and an
+`isBetween` upper bound of a bare day stops there. An application that wants
+calendar days or other status names passes its own Drizzle `SQL` condition on
+the exported `outboundEmail` table as `columnFilter` instead.
+
 ## What it refuses to do
 
 The `log` driver withholds addresses and message bodies to protect recipients

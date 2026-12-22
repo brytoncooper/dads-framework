@@ -2,7 +2,8 @@ import { Text } from "@react-email/components";
 import React from "react";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 
-import { emailTheme } from "../email-theme.js";
+import { useEmailTheme } from "../email-theme-context.js";
+import type { EmailTheme } from "../email-theme.js";
 
 /**
  * Body copy and fine print. They exist because react-email's `Text` ships its
@@ -10,23 +11,25 @@ import { emailTheme } from "../email-theme.js";
  * that ends up in every email nobody chose.
  */
 
-const { color, font } = emailTheme;
+function textStyle({ color, font }: EmailTheme): CSSProperties {
+  return {
+    margin: "0 0 12px 0",
+    color: color.foreground,
+    fontFamily: font.sans,
+    fontSize: "15px",
+    lineHeight: "24px",
+  };
+}
 
-const textStyle: CSSProperties = {
-  margin: "0 0 12px 0",
-  color: color.foreground,
-  fontFamily: font.sans,
-  fontSize: "15px",
-  lineHeight: "24px",
-};
-
-const finePrintStyle: CSSProperties = {
-  margin: "16px 0 0 0",
-  color: color.mutedForeground,
-  fontFamily: font.sans,
-  fontSize: "13px",
-  lineHeight: "20px",
-};
+function finePrintStyle({ color, font }: EmailTheme): CSSProperties {
+  return {
+    margin: "16px 0 0 0",
+    color: color.mutedForeground,
+    fontFamily: font.sans,
+    fontSize: "13px",
+    lineHeight: "20px",
+  };
+}
 
 export type EmailTextProps = {
   readonly children: ReactNode;
@@ -34,7 +37,7 @@ export type EmailTextProps = {
 
 /** One short paragraph of the message. Most emails need one; never more than two. */
 export function EmailText({ children }: EmailTextProps): ReactElement {
-  return <Text style={textStyle}>{children}</Text>;
+  return <Text style={textStyle(useEmailTheme())}>{children}</Text>;
 }
 
 /**
@@ -43,5 +46,5 @@ export function EmailText({ children }: EmailTextProps): ReactElement {
  * only the anchor's text), or "Didn't ask for this? Ignore this email."
  */
 export function EmailFinePrint({ children }: EmailTextProps): ReactElement {
-  return <Text style={finePrintStyle}>{children}</Text>;
+  return <Text style={finePrintStyle(useEmailTheme())}>{children}</Text>;
 }

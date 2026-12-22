@@ -87,9 +87,9 @@ const radius = Object.freeze({
 });
 
 /**
- * The one brand object every shared component and every template styles
- * from. Frozen so a template cannot quietly bend the palette for itself —
- * the way an email ends up with a fourth blue.
+ * The default brand object. Frozen so a template cannot quietly bend the
+ * palette for itself — the way an email ends up with a fourth blue. An
+ * application replaces tokens through `mergeEmailTheme`, never by mutation.
  */
 export const emailTheme = Object.freeze({
   color,
@@ -110,5 +110,17 @@ export const emailTheme = Object.freeze({
   contentWidth: 600,
 });
 
+/** One token group with its names kept and its values open to an application's own. */
+type Tokens<TGroup> = { readonly [TName in keyof TGroup]: string };
+
 /** The brand object's type, for a component that takes part of it. */
-export type EmailTheme = typeof emailTheme;
+export type EmailTheme = {
+  readonly color: Tokens<typeof color>;
+  readonly font: Tokens<typeof font>;
+  readonly fontSize: Tokens<typeof fontSize>;
+  readonly lineHeight: Tokens<typeof lineHeight>;
+  readonly space: Tokens<typeof space>;
+  readonly radius: Tokens<typeof radius>;
+  readonly cardWidth: number;
+  readonly contentWidth: number;
+};

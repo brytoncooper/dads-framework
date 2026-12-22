@@ -14,6 +14,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { useDataTable } from "../../hooks/use-data-table.js";
 import type { DataTableState } from "../../lib/data-table-search-params.js";
 import { DataTable } from "./data-table.js";
+import { DataTableColumnHeader } from "./data-table-column-header.js";
 import { DataTablePagination } from "./data-table-pagination.js";
 import { DataTableToolbar } from "./data-table-toolbar.js";
 
@@ -258,5 +259,29 @@ describe("DataTable interaction semantics", () => {
     render(<ExternalTablePagination />);
 
     expect(screen.queryByText(/row\(s\) selected/)).toBeNull();
+  });
+
+  it("sorts a display column that opts into sorting, and leaves the footer out on request", () => {
+    const onStateChange = vi.fn();
+    const columns: ColumnDef<ExampleRow>[] = [
+      {
+        id: "computed",
+        enableSorting: true,
+        header: ({ column }) => <DataTableColumnHeader column={column} label="Computed" />,
+        cell: ({ row }) => row.original.name,
+      },
+      { id: "actions", header: "Actions", cell: () => "Edit" },
+    ];
+    function DisplaySortTable() {
+      const { table } = useDataTable({ data: ROWS, columns, pageCount: 1, onStateChange });
+      return <DataTable table={table} showPagination={false} />;
+    }
+
+    const { container } = render(<DisplaySortTable />);
+
+    expect(container.querySelector('[data-slot="data-table-pagination"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "Actions" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Computed" }));
+    expect(onStateChange).toHaveBeenCalledWith(expect.objectContaining({ sort: [{ id: "computed", desc: false }] }));
   });
 });

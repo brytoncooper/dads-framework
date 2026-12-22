@@ -443,6 +443,30 @@ describe("file-level narrowing explanation", () => {
     expect(taskById(explanation, "api:test").selectedFiles).toEqual(["apps/api/src/server.test.ts"]);
     expect(renderPlanExplanation(explanation)).toContain("  file apps/api/src/server.test.ts\n");
   });
+
+  it("marks the files an uncertainty selected apart from the proven ones", () => {
+    const [certain, widened] = ["apps/api/src/routes.test.ts", "apps/api/src/server.test.ts"];
+    const explanation = explainPlan({
+      ...enginePlan,
+      tasks: [
+        {
+          id: "api:test",
+          project: "api",
+          decision: "run",
+          reason: "graph-uncertainty-project-fallback",
+          confidence: "conservative",
+          widened: true,
+          selectedFiles: [certain, widened],
+          certainFiles: [certain],
+          widenedFiles: [widened],
+          causes: [],
+        },
+      ],
+    });
+
+    expect(taskById(explanation, "api:test")).toMatchObject({ certainFiles: [certain], widenedFiles: [widened] });
+    expect(renderPlanExplanation(explanation)).toContain(`  file ${certain}\n  file ${widened} widened=yes\n`);
+  });
 });
 
 function taskById(explanation: PlanExplanation, id: string): ExplainedTask {

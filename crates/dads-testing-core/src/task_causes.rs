@@ -1,3 +1,4 @@
+use crate::boundaries_impact::BoundariesImpact;
 use crate::graph::{DependencyGraph, ReachedEdge};
 use crate::manifest::{DeclaredTask, TestingManifest};
 use crate::protocol::TaskCause;
@@ -20,6 +21,7 @@ pub(super) struct CauseEvidence<'a> {
     pub(super) sql_selected_tasks: &'a BTreeMap<String, SqlTaskSelection>,
     pub(super) lockfile_handled_paths: &'a BTreeSet<String>,
     pub(super) tsconfig_handled_paths: &'a BTreeSet<String>,
+    pub(super) boundaries: &'a BoundariesImpact,
 }
 
 impl CauseEvidence<'_> {
@@ -75,6 +77,9 @@ impl CauseEvidence<'_> {
         task: &'a DeclaredTask,
     ) -> impl Iterator<Item = &'a String> {
         self.changed_paths.iter().filter(move |changed_path| {
+            if self.boundaries.handles(changed_path) && self.boundaries.selects(task) {
+                return true;
+            }
             !self.lockfile_handled_paths.contains(*changed_path)
                 && !self.tsconfig_handled_paths.contains(*changed_path)
                 && task

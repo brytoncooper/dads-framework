@@ -96,7 +96,7 @@ pub(super) fn dispatch_units<'scope>(
         };
         let worker = match vitest_members {
             None => spawn_task_worker(pool, job, tasks),
-            Some(members) => spawn_vitest_worker(pool, job, members, prepared),
+            Some(members) => spawn_vitest_worker(pool, job, members),
         };
         state.workers.insert(worker_id, worker);
     }
@@ -163,14 +163,13 @@ fn spawn_vitest_worker<'scope>(
     pool: WorkerPool<'scope, '_>,
     job: UnitJob,
     members: Vec<VitestBatchMember>,
-    prepared: &[PreparedTask],
 ) -> thread::ScopedJoinHandle<'scope, ()> {
     let executor = pool.executor;
     let slots: Vec<(usize, String)> = members.iter().map(|m| (m.index, m.id.clone())).collect();
     let public_members = members
         .into_iter()
         .map(|member| AttributedBatchMember {
-            receipt_key: prepared[member.index].receipt_key.clone(),
+            receipt_key: member.receipt_key,
             id: member.id,
             selected_files: member.selected_files,
         })

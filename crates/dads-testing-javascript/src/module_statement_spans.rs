@@ -3,6 +3,7 @@
 use crate::diff_hunks::ByteRange;
 use crate::intra_file_deps::find_root_symbol_by_name;
 use crate::intra_file_purity::{DeclNode, find_root_symbol};
+use crate::spans::span_is_contained_by;
 use oxc_ast::ast::{Declaration, ImportDeclarationSpecifier, Program, Statement};
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, Span};
@@ -256,6 +257,56 @@ pub(crate) fn statement_ownership_spans(
         .collect()
 }
 
+/// A `const a = 1, b = 2;` statement and the declarators that own it between them.
+pub(crate) struct SharedStatementSpan {
+    pub(crate) statement_span: Span,
+    pub(crate) declarators: Vec<(Span, DeclNode)>,
+}
+
+/// Statements with several declarators, whose keyword and terminator no single declarator owns.
+pub(crate) fn shared_statement_spans(
+    program: &Program<'_>,
+    decl_spans: &[(Span, DeclNode)],
+) -> Vec<SharedStatementSpan> {
+    program
+        .body
+        .iter()
+        .filter_map(|stmt| {
+            let declaration = match stmt {
+                Statement::VariableDeclaration(declaration) => declaration,
+                Statement::ExportDeclaration(export) => match &export.declaration {
+                    Declaration::VariableDeclaration(declaration) => declaration,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            let statement_span = stmt.span();
+            (declaration.declarations.len() > 1).then(|| SharedStatementSpan {
+                statement_span,
+                declarators: decl_spans
+                    .iter()
+                    .filter(|(span, _)| span_is_contained_by(*span, statement_span))
+                    .copied()
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// Spans that own no behavior: comments and stray `;` statements.
+pub(crate) fn inert_spans(program: &Program<'_>) -> Vec<Span> {
+    let empty_statements = program.body.iter().filter_map(|stmt| match stmt {
+        Statement::EmptyStatement(empty) => Some(empty.span),
+        _ => None,
+    });
+    program
+        .comments
+        .iter()
+        .map(|comment| comment.span)
+        .chain(empty_statements)
+        .collect()
+}
+
 fn single_owner_stmt_span(stmt: &Statement<'_>, decl_span: Span) -> Option<Span> {
     let span = stmt.span();
     if span.start > decl_span.start || decl_span.end > span.end {
@@ -322,4 +373,15 @@ pub(crate) fn range_covered_with(
         }
     }
     true
+}
+
+/// True when `range` has another line break, or the end of the file, on at least one side.
+pub(crate) fn borders_a_line_break(source: &str, range: ByteRange) -> bool {
+    let is_padding = |character: char| matches!(character, ' ' | '\t' | '\r');
+    let (Some(before), Some(after)) = (source.get(..range.start), source.get(range.end..)) else {
+        return false;
+    };
+    let before = before.trim_end_matches(is_padding);
+    let after = after.trim_start_matches(is_padding);
+    before.is_empty() || before.ends_with('\n') || after.is_empty() || after.starts_with('\n')
 }

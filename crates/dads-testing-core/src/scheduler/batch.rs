@@ -1,6 +1,7 @@
 //! Native task batching: packs ready, uncached tasks with compatible `execution.batch` settings
 //! into single process invocations while keeping work strictly within the active job limit.
 
+use super::file_receipts::{attributed_members, attributed_unit};
 use super::progress::PreparedTask;
 use super::vitest_batch::VitestBatchMember;
 use crate::manifest::{BatchMode, TaskExecution};
@@ -61,17 +62,21 @@ pub(super) fn pack_work_units(
         if isolated_single.contains(&index)
             || (disable_guarded_batching && task.allowlist.is_some())
         {
-            singles.push(index);
+            singles.push(WorkUnit::Single(index));
+            continue;
+        }
+        if task.attributes_files && !joins_vitest_batch(task) {
+            singles.push(attributed_unit(task, index));
             continue;
         }
         let Some(batch) = &task.execution.batch else {
-            singles.push(index);
+            singles.push(WorkUnit::Single(index));
             continue;
         };
         match batch.effective_mode() {
             BatchMode::Args => {
                 if !task.selected_files.is_empty() {
-                    singles.push(index);
+                    singles.push(WorkUnit::Single(index));
                     continue;
                 }
                 let split = batch
@@ -100,7 +105,7 @@ pub(super) fn pack_work_units(
                 // Only batch narrowed, cacheable Vitest tasks; non-narrowed or uncached runs stay
                 // standalone.
                 if task.selected_files.is_empty() || !task.cache {
-                    singles.push(index);
+                    singles.push(WorkUnit::Single(index));
                     continue;
                 }
                 let split = batch
@@ -123,13 +128,8 @@ pub(super) fn pack_work_units(
         }
     }
 
-    let mut units = Vec::new();
-    for index in singles {
-        if units.len() >= slot_budget {
-            return units;
-        }
-        units.push(WorkUnit::Single(index));
-    }
+    singles.truncate(slot_budget);
+    let mut units = singles;
     pack_args_batches(args_order, &mut args_groups, slot_budget, &mut units);
     pack_vitest_batches(
         prepared,
@@ -139,6 +139,11 @@ pub(super) fn pack_work_units(
         &mut units,
     );
     units
+}
+
+fn joins_vitest_batch(task: &PreparedTask) -> bool {
+    let batch = task.execution.batch.as_ref();
+    batch.is_some_and(|batch| batch.effective_mode() == BatchMode::VitestFiles)
 }
 
 fn pack_args_batches(
@@ -205,17 +210,18 @@ fn pack_vitest_batches(
                 break;
             }
             if chunk.len() == 1 {
-                units.push(WorkUnit::Single(chunk[0]));
+                let task = &prepared[chunk[0]];
+                units.push(if task.attributes_files {
+                    attributed_unit(task, chunk[0])
+                } else {
+                    WorkUnit::Single(chunk[0])
+                });
                 continue;
             }
             let batch_cwd = shared_cwd_for_chunk(prepared, chunk);
             let members = chunk
                 .iter()
-                .map(|&index| VitestBatchMember {
-                    index,
-                    id: prepared[index].id.clone(),
-                    selected_files: prepared[index].selected_files.clone(),
-                })
+                .flat_map(|&index| attributed_members(&prepared[index], index))
                 .collect();
             units.push(WorkUnit::VitestBatch {
                 indices: chunk.to_vec(),

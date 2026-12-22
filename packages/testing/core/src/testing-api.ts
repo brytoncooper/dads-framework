@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
+import type { TestingCacheDiffRequest, TestingCacheDiffResult, TestingTaskCacheKey } from "./cache-key-types.js";
 import {
   toNativeHotspotsOptions,
   type NativeHotspotsOptions,
@@ -31,11 +32,13 @@ import type {
   TestingTaskShard,
 } from "./testing-api-types.js";
 
+export type * from "./cache-key-types.js";
 export type * from "./testing-api-types.js";
 
 const protocolSchemaVersion = 1;
 
-type NativeOperation = "plan" | "run" | "diagnose" | "doctor" | "hotspots" | "expand-manifest" | "check-boundaries";
+type NativeOperation =
+  "plan" | "run" | "diagnose" | "doctor" | "hotspots" | "expand-manifest" | "check-boundaries" | "cache-diff";
 
 type NativeResponse = {
   readonly schemaVersion: number;
@@ -49,6 +52,8 @@ type NativeResponse = {
     readonly hotspots?: TestingHotspotsResult;
     readonly manifest?: unknown;
     readonly boundaries?: TestingBoundariesResult;
+    readonly cacheKeys?: readonly TestingTaskCacheKey[];
+    readonly cacheDiff?: TestingCacheDiffResult;
   };
   readonly error?: string;
 };
@@ -83,11 +88,34 @@ type NativeRequest = {
   readonly readGuardHookPath?: string;
   readonly hotspots?: NativeHotspotsOptions;
   readonly boundariesConfigPath?: string;
+  readonly explainCacheKeys?: boolean;
 };
 
 export async function planTesting(request: TestingOperationRequest): Promise<TestingPlanResult> {
   const response = await invokeNativeTestingEngine("plan", request);
   return response.plan;
+}
+
+/** Plans once and also reports what the receipt key of every runnable task is hashed from. */
+export async function planTestingWithCacheKeys(request: TestingOperationRequest): Promise<{
+  readonly plan: TestingPlanResult;
+  readonly cacheKeys: readonly TestingTaskCacheKey[];
+}> {
+  const response = await invokeNativeTestingEngine("plan", { ...request, explainCacheKeys: true });
+  if (!response.cacheKeys) {
+    throw new Error("The native testing engine returned a plan response without cache keys.");
+  }
+  return { plan: response.plan, cacheKeys: response.cacheKeys };
+}
+
+/** Names what differs in one task's receipt key between a commit and another commit or the working tree. */
+export async function cacheDiffTesting(request: TestingCacheDiffRequest): Promise<TestingCacheDiffResult> {
+  const { taskId, ...selection } = request;
+  const response = await invokeNativeTestingEngine("cache-diff", { ...selection, taskIds: [taskId] });
+  if (!response.cacheDiff) {
+    throw new Error("The native testing engine returned a cache-diff response without a comparison.");
+  }
+  return response.cacheDiff;
 }
 
 export async function runTesting(request: TestingOperationRequest): Promise<{
@@ -143,6 +171,7 @@ export async function checkTestingBoundaries(request: TestingCheckBoundariesRequ
 
 type NativeInvocationRequest = TestingOperationRequest & {
   readonly boundariesConfigPath?: string;
+  readonly explainCacheKeys?: boolean;
 };
 
 async function invokeNativeTestingEngine(
@@ -177,6 +206,7 @@ function toNativeRequest(
     ...optionalNativeRunFields(request),
     ...(hotspots === undefined ? {} : { hotspots }),
     ...(request.boundariesConfigPath === undefined ? {} : { boundariesConfigPath: request.boundariesConfigPath }),
+    ...(request.explainCacheKeys === true ? { explainCacheKeys: true } : {}),
   };
 }
 

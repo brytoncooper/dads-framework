@@ -4,24 +4,24 @@
 //! - `proofs/dad-test/DadTest/PrivateHelper.lean` (including per-node `EffectModuleIR`)
 //! - `proofs/dad-test/DadTest/NamespaceAndImports.lean` (Part B, Theorems 4–7)
 
-use crate::diff_hunks::ByteRange;
+use crate::diff_hunks::ChangedSpot;
 use crate::intra_file_deps::{
-    bfs_reachable_nodes, build_intra_file_graph, collect_bare_export_spans,
-    collect_pure_top_level_decls, map_nodes_to_export_names,
+    build_intra_file_graph, collect_bare_export_spans, collect_pure_top_level_decls,
+    map_nodes_to_export_names,
 };
-use crate::intra_file_purity::{DeclNode, PurityContext};
+use crate::intra_file_purity::PurityContext;
 use crate::module_statement_spans::{
-    BoundImportSpan, NamedExportSpan, ReexportFromSpan, bound_import_ownership_spans,
-    collect_export_all_spans, collect_runtime_import_specifiers, has_bare_side_effect_import,
-    named_export_ownership_spans, range_covered_with, reexport_from_ownership_spans,
-    span_contains_range, span_overlaps, statement_ownership_spans, trim_whitespace_range,
+    bound_import_ownership_spans, collect_export_all_spans, collect_runtime_import_specifiers,
+    has_bare_side_effect_import, inert_spans, named_export_ownership_spans,
+    reexport_from_ownership_spans, shared_statement_spans, statement_ownership_spans,
 };
+use crate::statement_touches::{SideContext, attribute_spots_against_side};
 use crate::top_level_classification::classify_top_level_statements;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
-use oxc_span::{SourceType, Span};
-use std::collections::{BTreeMap, BTreeSet};
+use oxc_span::SourceType;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) struct ModuleHunkAttribution {
@@ -64,27 +64,21 @@ pub(crate) fn attribute_module_hunks_with_eval(
     baseline_source: Option<&str>,
     current_source: &str,
     path: &Path,
-    (old_ranges, new_ranges): (&[ByteRange], &[ByteRange]),
+    (old_spots, new_spots): (&[ChangedSpot], &[ChangedSpot]),
     pure_factories: &[String],
     include_type_only: bool,
 ) -> Option<ModuleHunkAttribution> {
     let current = analyze_side_hunks(
         current_source,
         path,
-        new_ranges,
+        new_spots,
         pure_factories,
         include_type_only,
     )?;
     let mut changed_exports = current.changed_exports;
     let mut module_eval_changed = current.module_eval_changed;
     if let Some(baseline) = baseline_source {
-        let old = analyze_side_hunks(
-            baseline,
-            path,
-            old_ranges,
-            pure_factories,
-            include_type_only,
-        )?;
+        let old = analyze_side_hunks(baseline, path, old_spots, pure_factories, include_type_only)?;
         changed_exports.extend(old.changed_exports);
         module_eval_changed |= old.module_eval_changed;
         if old.runtime_import_specifiers != current.runtime_import_specifiers {
@@ -103,28 +97,10 @@ struct SideAttribution {
     runtime_import_specifiers: Vec<String>,
 }
 
-struct SideContext {
-    graph: BTreeMap<DeclNode, BTreeSet<DeclNode>>,
-    effectful_nodes: BTreeSet<DeclNode>,
-    exports_by_node: BTreeMap<DeclNode, BTreeSet<String>>,
-    ownership_spans: Vec<(Span, DeclNode)>,
-    bound_imports: Vec<BoundImportSpan>,
-    named_exports: Vec<NamedExportSpan>,
-    reexport_froms: Vec<ReexportFromSpan>,
-    export_all_spans: Vec<Span>,
-    comment_spans: Vec<Span>,
-}
-
-struct TouchAccumulator {
-    seeds: Vec<DeclNode>,
-    changed_exports: BTreeSet<String>,
-    module_eval_changed: bool,
-}
-
 fn analyze_side_hunks(
     source: &str,
     path: &Path,
-    changed_ranges: &[ByteRange],
+    changed_spots: &[ChangedSpot],
     pure_factories: &[String],
     include_type_only: bool,
 ) -> Option<SideAttribution> {
@@ -142,7 +118,7 @@ fn analyze_side_hunks(
         return None;
     }
     let runtime_import_specifiers = collect_runtime_import_specifiers(&parsed.program);
-    if changed_ranges.iter().all(|range| range.is_empty()) {
+    if changed_spots.is_empty() {
         return Some(SideAttribution {
             changed_exports: BTreeSet::new(),
             module_eval_changed: false,
@@ -177,247 +153,13 @@ fn analyze_side_hunks(
         ),
         reexport_froms: reexport_from_ownership_spans(&parsed.program, include_type_only),
         export_all_spans: collect_export_all_spans(&parsed.program),
-        comment_spans: parsed.program.comments.iter().map(|c| c.span).collect(),
+        shared_statements: shared_statement_spans(&parsed.program, &classified.decl_spans),
+        inert_spans: inert_spans(&parsed.program),
     };
-    attribute_ranges_against_side(source, changed_ranges, &side, runtime_import_specifiers)
-}
-
-fn attribute_ranges_against_side(
-    source: &str,
-    changed_ranges: &[ByteRange],
-    side: &SideContext,
-    runtime_import_specifiers: Vec<String>,
-) -> Option<SideAttribution> {
-    let mut acc = TouchAccumulator {
-        seeds: Vec::new(),
-        changed_exports: BTreeSet::new(),
-        module_eval_changed: false,
-    };
-    for range in changed_ranges {
-        if range.is_empty() {
-            continue;
-        }
-        let Some(trimmed) = trim_whitespace_range(source, *range) else {
-            attribute_internal_whitespace(*range, side, &mut acc)?;
-            continue;
-        };
-        attribute_trimmed_range(source, trimmed, side, &mut acc)?;
-    }
-    for node in bfs_reachable_nodes(&side.graph, &acc.seeds) {
-        if side.effectful_nodes.contains(&node) {
-            acc.module_eval_changed = true;
-        }
-        if let Some(names) = side.exports_by_node.get(&node) {
-            acc.changed_exports.extend(names.iter().cloned());
-        }
-    }
+    let touched = attribute_spots_against_side(source, changed_spots, &side)?;
     Some(SideAttribution {
-        changed_exports: acc.changed_exports,
-        module_eval_changed: acc.module_eval_changed,
+        changed_exports: touched.changed_exports,
+        module_eval_changed: touched.module_eval_changed,
         runtime_import_specifiers,
     })
-}
-
-fn attribute_trimmed_range(
-    source: &str,
-    trimmed: ByteRange,
-    side: &SideContext,
-    acc: &mut TouchAccumulator,
-) -> Option<()> {
-    if side
-        .export_all_spans
-        .iter()
-        .any(|span| span_overlaps(*span, trimmed))
-    {
-        return None;
-    }
-    let mut covering_spans = Vec::new();
-    for (span, node) in &side.ownership_spans {
-        if span_overlaps(*span, trimmed) {
-            covering_spans.push(*span);
-            acc.seeds.push(*node);
-        }
-    }
-    for imp in &side.bound_imports {
-        if span_overlaps(imp.statement_span, trimmed) {
-            covering_spans.push(imp.statement_span);
-            attribute_bound_import_touch(source, imp, trimmed, side, acc)?;
-        }
-    }
-    for exp in &side.named_exports {
-        if span_overlaps(exp.statement_span, trimmed) {
-            covering_spans.push(exp.statement_span);
-            attribute_named_export_touch(source, exp, trimmed, acc)?;
-        }
-    }
-    for reexp in &side.reexport_froms {
-        if span_overlaps(reexp.statement_span, trimmed) {
-            covering_spans.push(reexp.statement_span);
-            attribute_reexport_from_touch(source, reexp, trimmed, acc);
-        }
-    }
-    for span in &side.comment_spans {
-        if span_overlaps(*span, trimmed) {
-            covering_spans.push(*span);
-        }
-    }
-    if covering_spans.is_empty() || !range_covered_with(source, trimmed, &covering_spans, false) {
-        return None;
-    }
-    Some(())
-}
-
-fn attribute_internal_whitespace(
-    range: ByteRange,
-    side: &SideContext,
-    acc: &mut TouchAccumulator,
-) -> Option<()> {
-    if side
-        .export_all_spans
-        .iter()
-        .any(|span| span_contains_range(*span, range))
-    {
-        return None;
-    }
-    for (span, node) in &side.ownership_spans {
-        if span_contains_range(*span, range) {
-            acc.seeds.push(*node);
-        }
-    }
-    for imp in &side.bound_imports {
-        if !imp.is_type_only && span_contains_range(imp.statement_span, range) {
-            if !imp.all_resolved {
-                return None;
-            }
-            acc.seeds
-                .extend(imp.specifiers.iter().map(|(_, node)| *node));
-        }
-    }
-    for exp in &side.named_exports {
-        if !exp.is_type_only && span_contains_range(exp.statement_span, range) {
-            if !exp.all_resolved {
-                return None;
-            }
-            for (_, name, node) in &exp.specifiers {
-                acc.changed_exports.insert(name.clone());
-                acc.seeds.push(*node);
-            }
-        }
-    }
-    for reexp in &side.reexport_froms {
-        if !reexp.is_type_only && span_contains_range(reexp.statement_span, range) {
-            for (_, name) in &reexp.specifiers {
-                acc.changed_exports.insert(name.clone());
-            }
-            if span_contains_range(reexp.source_span, range) {
-                acc.module_eval_changed = true;
-            }
-        }
-    }
-    Some(())
-}
-
-fn attribute_bound_import_touch(
-    source: &str,
-    imp: &BoundImportSpan,
-    trimmed: ByteRange,
-    side: &SideContext,
-    acc: &mut TouchAccumulator,
-) -> Option<()> {
-    if imp.is_type_only {
-        return Some(());
-    }
-    if !imp.all_resolved {
-        return None;
-    }
-    let all_spec_spans = imp
-        .specifiers
-        .iter()
-        .map(|(span, _)| *span)
-        .chain(imp.type_specifier_spans.iter().copied())
-        .collect::<Vec<_>>();
-    let specifier_only = !span_overlaps(imp.source_span, trimmed)
-        && !all_spec_spans.is_empty()
-        && range_covered_with(source, trimmed, &all_spec_spans, true);
-    if !specifier_only {
-        acc.module_eval_changed = true;
-        acc.seeds
-            .extend(imp.specifiers.iter().map(|(_, node)| *node));
-        return Some(());
-    }
-    for (spec_span, node) in &imp.specifiers {
-        if !span_overlaps(*spec_span, trimmed) {
-            continue;
-        }
-        let reached = bfs_reachable_nodes(&side.graph, &[*node]);
-        let mut binding_exports = BTreeSet::new();
-        for reached_node in &reached {
-            if side.effectful_nodes.contains(reached_node) {
-                acc.module_eval_changed = true;
-            }
-            if let Some(names) = side.exports_by_node.get(reached_node) {
-                binding_exports.extend(names.iter().cloned());
-            }
-        }
-        if binding_exports.is_empty() {
-            acc.module_eval_changed = true;
-        }
-        acc.changed_exports.extend(binding_exports);
-    }
-    Some(())
-}
-
-fn attribute_named_export_touch(
-    source: &str,
-    exp: &NamedExportSpan,
-    trimmed: ByteRange,
-    acc: &mut TouchAccumulator,
-) -> Option<()> {
-    if exp.is_type_only {
-        return Some(());
-    }
-    if !exp.all_resolved {
-        return None;
-    }
-    let all_spec_spans = exp
-        .specifiers
-        .iter()
-        .map(|(span, _, _)| *span)
-        .chain(exp.type_specifier_spans.iter().copied())
-        .collect::<Vec<_>>();
-    let specifier_only = range_covered_with(source, trimmed, &all_spec_spans, true);
-    for (spec_span, name, node) in &exp.specifiers {
-        if !specifier_only || span_overlaps(*spec_span, trimmed) {
-            acc.changed_exports.insert(name.clone());
-            acc.seeds.push(*node);
-        }
-    }
-    Some(())
-}
-
-fn attribute_reexport_from_touch(
-    source: &str,
-    reexp: &ReexportFromSpan,
-    trimmed: ByteRange,
-    acc: &mut TouchAccumulator,
-) {
-    if reexp.is_type_only {
-        return;
-    }
-    let all_spec_spans = reexp
-        .specifiers
-        .iter()
-        .map(|(span, _)| *span)
-        .chain(reexp.type_specifier_spans.iter().copied())
-        .collect::<Vec<_>>();
-    let specifier_only = !span_overlaps(reexp.source_span, trimmed)
-        && range_covered_with(source, trimmed, &all_spec_spans, true);
-    if !specifier_only && span_overlaps(reexp.source_span, trimmed) {
-        acc.module_eval_changed = true;
-    }
-    for (spec_span, name) in &reexp.specifiers {
-        if !specifier_only || span_overlaps(*spec_span, trimmed) {
-            acc.changed_exports.insert(name.clone());
-        }
-    }
 }

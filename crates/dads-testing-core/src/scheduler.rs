@@ -7,6 +7,7 @@ mod batch;
 mod cache_ops;
 mod dispatch;
 mod executor;
+mod file_receipts;
 mod progress;
 mod read_guard;
 mod read_guard_allowlist;
@@ -21,23 +22,27 @@ mod worker;
 #[cfg(test)]
 pub(crate) use stream::write_finish;
 
+pub(crate) use audit_per_file_plan::workspace_candidate_files;
 pub use executor::{
     AttributedBatchMember, AttributedBatchOutcome, AttributedBatchRequest, ExecutedTask,
     LocalProcessExecutor, LocalReadGuard, TaskCommand, TaskExecutionRequest, TaskExecutor,
 };
 pub(crate) use read_guard::should_guard_task;
 pub(crate) use read_guard_allowlist::AllowlistBuilder;
+pub(crate) use receipt_keys::explain_receipt_keys;
 
 use crate::execute::{TestingError, message};
 use crate::graph::DependencyGraph;
 use crate::manifest::TestingManifest;
-use crate::protocol::{PlanResult, ReadGuardMode, RunResult, TaskRunResult};
+use crate::protocol::{PlanResult, ReadGuardMode, RunResult, TaskOutput, TaskRunResult};
 use crate::receipts::{ManifestIdentity, TaskReceiptEntry, TaskReceiptStore};
 use batch::pack_work_units;
 use cache_ops::{prepare_tasks, serve_cached_receipts, spawn_upload_pool};
 use dispatch::{WorkerCompletion, WorkerOutcome, WorkerPool, dispatch_units};
+use file_receipts::{FileReceipts, merge_file_results, record_only_file, record_passed_files};
 use progress::{PreparedTask, RunProgress, TaskStatus, count_outcomes, partition_pending};
 use read_guard::ReadGuardSession;
+use receipt_keys::ReceiptKeyContext;
 use results::worker_panic_result;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -70,7 +75,7 @@ struct LoopState<'scope> {
 struct LoopContext<'a> {
     workspace_root: &'a Path,
     job_limit: usize,
-    receipts: Option<&'a dyn TaskReceiptStore>,
+    file_receipts: Option<FileReceipts<'a>>,
     upload_sender: Option<&'a mpsc::Sender<(String, TaskReceiptEntry)>>,
     stream_enabled: bool,
     read_guard: Option<Arc<ReadGuardSession>>,
@@ -115,10 +120,10 @@ pub(super) fn run_plan_once(
         )?)),
         None => None,
     };
-    let prepared = prepare_tasks(
+    let key_context = ReceiptKeyContext::new(manifest, manifest_identity, workspace_root);
+    let mut prepared = prepare_tasks(
         manifest,
-        workspace_root,
-        manifest_identity,
+        &key_context,
         plan,
         options.receipts,
         options.graph,
@@ -129,7 +134,13 @@ pub(super) fn run_plan_once(
         let ctx = LoopContext {
             workspace_root,
             job_limit,
-            receipts: options.receipts,
+            file_receipts: options.receipts.map(|store| FileReceipts {
+                manifest,
+                plan,
+                workspace_root,
+                store,
+                context: &key_context,
+            }),
             upload_sender: upload_sender.as_ref(),
             stream_enabled: options.stream_enabled,
             read_guard,
@@ -138,7 +149,7 @@ pub(super) fn run_plan_once(
             scope,
             executor: options.executor,
         };
-        let outcome = run_scheduler_loop(pool, &prepared, plan, &ctx);
+        let outcome = run_scheduler_loop(pool, &mut prepared, plan, &ctx);
         drop(upload_sender);
         outcome
     })?;
@@ -147,7 +158,7 @@ pub(super) fn run_plan_once(
 
 fn run_scheduler_loop(
     pool: WorkerPool<'_, '_>,
-    prepared: &[PreparedTask],
+    prepared: &mut [PreparedTask],
     plan: &PlanResult,
     ctx: &LoopContext<'_>,
 ) -> Result<RunProgress, TestingError> {
@@ -170,7 +181,7 @@ fn run_scheduler_loop(
         let (to_run, hit_cache) = serve_cached_receipts(
             prepared,
             &ready,
-            ctx.receipts,
+            ctx.file_receipts.as_ref(),
             &mut state.checked_cache,
             &mut state.progress,
             ctx.stream_enabled,
@@ -274,16 +285,42 @@ fn collect_finished(
             results,
             isolate_for_read_guard,
         } => {
-            if isolate_for_read_guard && completion.indices.len() > 1 {
+            if isolate_for_read_guard {
                 isolate_batch(&completion.indices, prepared, state, ctx.stream_enabled);
                 return Ok(());
             }
-            for (index, task_result) in results {
-                record_single_outcome(index, task_result, prepared, ctx, &mut state.progress);
-            }
+            record_attributed_outcomes(results, prepared, ctx, state);
         }
     }
     Ok(())
+}
+
+fn record_attributed_outcomes(
+    results: Vec<(usize, TaskRunResult)>,
+    prepared: &[PreparedTask],
+    ctx: &LoopContext<'_>,
+    state: &mut LoopState<'_>,
+) {
+    let mut by_task: BTreeMap<usize, Vec<TaskRunResult>> = BTreeMap::new();
+    for (index, result) in results {
+        by_task.entry(index).or_default().push(result);
+    }
+    for (index, results) in by_task {
+        let task = &prepared[index];
+        if !task.attributes_files {
+            for result in results {
+                record_single_outcome(index, result, prepared, ctx, &mut state.progress);
+            }
+            continue;
+        }
+        record_passed_files(task, &results, ctx.upload_sender);
+        match merge_file_results(task, results) {
+            Some(merged) => {
+                record_single_outcome(index, merged, prepared, ctx, &mut state.progress);
+            }
+            None => isolate_batch(&[index], prepared, state, ctx.stream_enabled),
+        }
+    }
 }
 
 fn record_unit_outcome(
@@ -326,17 +363,18 @@ fn record_single_outcome(
     let should_cache = status == TaskStatus::Executed
         && task_result.exit_code == Some(0)
         && task_result.undeclared_reads.is_empty();
-    if should_cache
-        && let Some(sender) = ctx.upload_sender
-        && let Some(key) = task.receipt_key.as_ref()
-    {
-        let _ = sender.send((
-            key.clone(),
-            TaskReceiptEntry {
-                stdout: task_result.stdout.clone(),
-                stderr: task_result.stderr.clone(),
-            },
-        ));
+    if should_cache && let Some(sender) = ctx.upload_sender {
+        record_only_file(task, sender);
+        if let Some(key) = task.receipt_key.as_ref() {
+            // With some files served from receipts, this output describes only the others.
+            let is_whole_output = task.cached_files == 0;
+            let kept = |output: &Option<TaskOutput>| output.clone().filter(|_| is_whole_output);
+            let entry = TaskReceiptEntry {
+                stdout: kept(&task_result.stdout),
+                stderr: kept(&task_result.stderr),
+            };
+            let _ = sender.send((key.clone(), entry));
+        }
     }
     stream::emit_finish(ctx.stream_enabled, &task_result);
     progress.counts.executed += 1;

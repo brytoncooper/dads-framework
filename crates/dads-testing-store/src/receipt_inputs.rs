@@ -24,55 +24,113 @@ const IGNORED_DIRS: &[&str] = &[
     "_apalache-out",
 ];
 
+/// The workspace files behind one receipt key. Each declared file appears in exactly one of the
+/// source, impact, and extra sets, and is always hashed whole.
 pub(crate) struct CollectedReceiptInputs {
-    pub(crate) files: BTreeSet<String>,
+    /// Files inside the planner-computed project roots.
+    pub(crate) source_files: BTreeSet<String>,
+    /// Files outside those roots that a declared impact path matches.
+    pub(crate) impact_files: BTreeSet<String>,
+    /// Remaining setup files, closure modules, and direct file reads.
+    pub(crate) extra_files: BTreeSet<String>,
     pub(crate) missing_extra_files: BTreeSet<String>,
+    /// Tool configuration, `package.json`, and `.env*` files, wherever they live.
+    pub(crate) config_files: BTreeSet<String>,
+    /// Every root, ancestor, and project tsconfig, and every workspace file they extend.
+    pub(crate) tsconfig_files: BTreeSet<String>,
+    pub(crate) lockfiles: BTreeSet<String>,
+}
+
+impl CollectedReceiptInputs {
+    /// Files something declared as an input in their own right, so no slice may stand in for them.
+    pub(crate) fn declared_files(&self) -> impl Iterator<Item = &String> {
+        self.source_files
+            .iter()
+            .chain(&self.impact_files)
+            .chain(&self.extra_files)
+    }
+
+    pub(crate) fn is_declared(&self, path: &str) -> bool {
+        self.source_files.contains(path)
+            || self.impact_files.contains(path)
+            || self.extra_files.contains(path)
+    }
 }
 
 pub(crate) fn collect_receipt_input_files(
     request: &TaskReceiptRequest<'_>,
+    excluded_files: &[String],
     memo: &RunMemoCache,
 ) -> Option<CollectedReceiptInputs> {
-    let mut files = BTreeSet::new();
-    let mut missing_extra_files = BTreeSet::new();
-
-    collect_policy_files(request.workspace_root, &mut files)?;
-    collect_root_tsconfig_files(request.workspace_root, &mut files)?;
+    let root = request.workspace_root;
+    let mut config_files = BTreeSet::new();
+    let mut tsconfig_files = BTreeSet::new();
+    let mut lockfiles = BTreeSet::new();
+    collect_policy_files(root, &mut config_files, &mut lockfiles)?;
+    collect_root_tsconfig_files(root, &mut tsconfig_files)?;
     collect_project_and_ancestor_configs(
-        request.workspace_root,
+        root,
         request.project_roots,
-        &mut files,
+        &mut config_files,
+        &mut tsconfig_files,
     )?;
-    expand_tsconfig_extends_files(request.workspace_root, &mut files)?;
-    collect_extra_input_files(request, memo, &mut files, &mut missing_extra_files)?;
+    expand_tsconfig_extends_files(root, &mut tsconfig_files)?;
+
+    let mut extra_files = BTreeSet::new();
+    let mut missing_extra_files = BTreeSet::new();
+    collect_extra_input_files(request, memo, &mut extra_files, &mut missing_extra_files)?;
 
     for impact_path in request.impact_paths {
         if !is_safe_relative_path(impact_path) {
             return None;
         }
     }
-
-    if let Some(git_files) = collect_git_input_files(
-        request.workspace_root,
-        request.project_roots,
-        request.impact_paths,
-        memo,
-    )? {
-        files.extend(git_files);
-    } else {
-        collect_fs_input_files(
-            request.workspace_root,
-            request.project_roots,
-            request.impact_paths,
-            &mut files,
-        )?;
+    let mut source_files = BTreeSet::new();
+    let mut impact_files = BTreeSet::new();
+    if !collect_git_input_files(request, memo, &mut source_files, &mut impact_files)? {
+        collect_fs_source_files(root, request.project_roots, &mut source_files)?;
+    }
+    for excluded in excluded_files {
+        if !is_tool_config_path(excluded) {
+            source_files.remove(excluded);
+        }
+    }
+    // Every declared impact path (exact file, directory, or glob) is also walked directly on disk
+    // so gitignored generated files (for example `generated/*.json`) and symlinks outside Git's
+    // inventory are always hashed or fail closed.
+    for pattern in request.impact_paths {
+        collect_fs_impact_path(root, pattern, &mut impact_files)?;
     }
 
-    missing_extra_files.retain(|path| !files.contains(path));
-    Some(CollectedReceiptInputs {
-        files,
+    impact_files.retain(|path| !source_files.contains(path));
+    extra_files.retain(|path| !source_files.contains(path) && !impact_files.contains(path));
+    missing_extra_files.retain(|path| !source_files.contains(path) && !impact_files.contains(path));
+    let mut inputs = CollectedReceiptInputs {
+        source_files,
+        impact_files,
+        extra_files,
         missing_extra_files,
-    })
+        config_files,
+        tsconfig_files,
+        lockfiles,
+    };
+    let declared_configs: Vec<String> = inputs
+        .declared_files()
+        .filter(|path| is_tool_config_path(path))
+        .cloned()
+        .collect();
+    inputs.config_files.extend(declared_configs);
+    Some(inputs)
+}
+
+/// `vitest.config.ts`, `.eslintrc.json`, `.babelrc`: files that load plugins by name.
+fn is_tool_config_path(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.contains(".config.")
+        || (name.starts_with('.')
+            && name
+                .split('.')
+                .any(|segment| segment.len() > 2 && segment.ends_with("rc")))
 }
 
 fn collect_extra_input_files(
@@ -99,48 +157,45 @@ fn collect_extra_input_files(
     Some(())
 }
 
+/// Sorts Git's inventory into project sources and impact matches. `Some(false)` when Git cannot
+/// answer and the caller has to walk the project roots itself.
 fn collect_git_input_files(
-    workspace_root: &Path,
-    project_roots: &[String],
-    impact_paths: &[String],
+    request: &TaskReceiptRequest<'_>,
     memo: &RunMemoCache,
-) -> Option<Option<BTreeSet<String>>> {
-    let all_files = match memo.git_inventory(workspace_root) {
+    source_files: &mut BTreeSet<String>,
+    impact_files: &mut BTreeSet<String>,
+) -> Option<bool> {
+    let all_files = match memo.git_inventory(request.workspace_root) {
         GitFileInventory::Files(files) => files,
-        GitFileInventory::Unavailable => return Some(None),
+        GitFileInventory::Unavailable => return Some(false),
         GitFileInventory::InvalidEncoding => return None,
     };
-    let mut collected = BTreeSet::new();
     for rel in all_files.iter() {
-        let matched = matches_any_project_root(rel, project_roots)
-            || impact_paths
-                .iter()
-                .any(|pattern| path_matches_impact(rel, pattern));
-        if !matched {
+        let matched = if matches_any_project_root(rel, request.project_roots) {
+            &mut *source_files
+        } else if request
+            .impact_paths
+            .iter()
+            .any(|pattern| path_matches_impact(rel, pattern))
+        {
+            &mut *impact_files
+        } else {
             continue;
-        }
-        let candidate = workspace_root.join(rel);
-        match memo.file_entry(&candidate) {
+        };
+        match memo.file_entry(&request.workspace_root.join(rel)) {
             FileDigestEntry::Regular(_, _) => {
-                collected.insert(rel.clone());
+                matched.insert(rel.clone());
             }
             FileDigestEntry::Missing => {}
             FileDigestEntry::NonRegularOrUnreadable => return None,
         }
     }
-    // Also walk every declared impact path (exact file, directory, or glob) directly on disk so
-    // gitignored generated files (for example `generated/*.json`) and symlinks outside Git's
-    // inventory are always hashed or fail closed.
-    for pattern in impact_paths {
-        collect_fs_impact_path(workspace_root, pattern, &mut collected)?;
-    }
-    Some(Some(collected))
+    Some(true)
 }
 
-fn collect_fs_input_files(
+fn collect_fs_source_files(
     workspace_root: &Path,
     project_roots: &[String],
-    impact_paths: &[String],
     files: &mut BTreeSet<String>,
 ) -> Option<()> {
     for root in project_roots {
@@ -167,9 +222,6 @@ fn collect_fs_input_files(
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(_) => return None,
         }
-    }
-    for impact_path in impact_paths {
-        collect_fs_impact_path(workspace_root, impact_path, files)?;
     }
     Some(())
 }

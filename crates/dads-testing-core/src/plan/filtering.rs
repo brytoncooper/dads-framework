@@ -14,6 +14,8 @@ pub(crate) struct PlanFilters<'a> {
     pub(crate) shard: Option<TaskShard>,
     pub(crate) shard_weights: &'a BTreeMap<String, f64>,
     pub(crate) enforce_declared_reads: bool,
+    /// Whether decisions carry the receipt inputs of each selected test file.
+    pub(crate) explains_file_receipts: bool,
 }
 
 pub(super) fn matches_file_narrowing(path: &str, narrowing: &FileNarrowing) -> bool {

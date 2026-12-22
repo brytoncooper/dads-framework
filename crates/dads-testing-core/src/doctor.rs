@@ -1,6 +1,6 @@
 //! Fast static setup and runner-parity verifier (`dad-test doctor`).
 //!
-//! Proves five invariants without running test suites:
+//! Proves six invariants without running test suites:
 //! 1. Every project whose `vitest.config.*` splits on `VITEST_TIER` / `dadsVitestTier()` has an
 //!    integration/e2e test target.
 //! 2. Every Vitest task's `fileNarrowing` agrees with its project `vitest.config.*` and (when
@@ -9,6 +9,7 @@
 //! 4. No two `fileNarrowing`-enabled test tasks in the same project ambiguously claim the same
 //!    test file.
 //! 5. Zero whole-workspace graph uncertainties exist (delegated to `build_diagnose`).
+//! 6. Every import in a `vitest.config.*` resolves (a warning: plans stay sound but widen).
 
 use crate::diagnose::build_diagnose;
 use crate::discover_vitest::{VitestDiscovery, inspect_project_vitest_config};
@@ -16,6 +17,7 @@ use crate::doctor_ownership::{
     check_test_file_ownership, is_integration_task, is_vitest_task, suffixes_matching_narrowing,
     workspace_candidate_files,
 };
+use crate::doctor_vitest_imports::check_vitest_config_imports;
 use crate::graph::DependencyGraph;
 use crate::manifest::{BatchMode, DeclaredTask, TaskKind, TestingManifest};
 use crate::protocol::{
@@ -83,6 +85,8 @@ pub(crate) fn build_doctor(
         &vitest_by_root,
         &mut findings,
     );
+
+    check_vitest_config_imports(manifest, graph, &mut findings);
 
     let diagnose = build_diagnose(manifest, workspace_root, graph);
     let workspace_uncertainties = diagnose.summary.whole_workspace_uncertainties;

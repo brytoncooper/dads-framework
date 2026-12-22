@@ -47,6 +47,16 @@ describe("renderRunSummary", () => {
     expect(renderRunSummary(plan, passingRun).split("\n")[0]).toBe("Ran 3/3 tasks · Skipped 0 (proven) · 1 cached");
   });
 
+  it("counts the test files served from their own receipts", () => {
+    const countsLine = (cachedFiles: number): string | undefined =>
+      renderRunSummary(planWith([], []), {
+        ...passingRun,
+        counts: { ...passingRun.counts, cachedFiles },
+      }).split("\n")[0];
+    expect(countsLine(1)).toBe("Ran 0/0 tasks · Skipped 0 (proven) · 1 cached · 1 test file cached");
+    expect(countsLine(2)).toBe("Ran 0/0 tasks · Skipped 0 (proven) · 1 cached · 2 test files cached");
+  });
+
   it("falls back to the first non-informational issue when no widened task cites one", () => {
     const plan = planWith(
       [widenedTask("a:test", [])],

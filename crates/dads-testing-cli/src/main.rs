@@ -12,6 +12,8 @@ use dads_testing_store::{
 use std::io::{self, Read};
 use std::path::Path;
 
+mod cache_diff;
+
 fn main() {
     let mut input = String::new();
     if let Err(error) = io::stdin().read_to_string(&mut input) {
@@ -39,6 +41,9 @@ struct GraphAnalysis {
 }
 
 fn answer(request: NativeRequest) -> NativeResponse {
+    if request.operation == Operation::CacheDiff {
+        return cache_diff::answer(&request);
+    }
     let analysis = analyze_workspace(&request);
     let receipt_store = build_receipt_store(&request);
     let receipts: Option<&dyn TaskReceiptStore> = receipt_store
@@ -54,8 +59,12 @@ fn answer(request: NativeRequest) -> NativeResponse {
     response
 }
 
+fn needs_receipt_keys(request: &NativeRequest) -> bool {
+    request.cache || request.explain_cache_keys
+}
+
 fn build_receipt_store(request: &NativeRequest) -> Option<FileReceiptStore> {
-    if !request.cache {
+    if !needs_receipt_keys(request) {
         return None;
     }
     let remote_url = request.remote_cache_url.clone().or_else(|| {
@@ -137,9 +146,11 @@ fn analyze_workspace(request: &NativeRequest) -> GraphAnalysis {
     );
     let always_needs_graph = graph_only_op || read_guard_active;
     let skip_all_without_cache = request.operation == Operation::Run
-        && !request.cache
+        && !needs_receipt_keys(request)
         && (request.all || request.base.as_deref().is_some_and(is_empty_tree_sha));
-    if !always_needs_graph && (skip_all_without_cache || (request.only && !request.cache)) {
+    if !always_needs_graph
+        && (skip_all_without_cache || (request.only && !needs_receipt_keys(request)))
+    {
         return GraphAnalysis {
             graph: None,
             issues: Vec::new(),

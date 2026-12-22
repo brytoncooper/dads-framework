@@ -91,6 +91,9 @@ pub struct NativeRequest {
     pub audit_per_file: bool,
     #[serde(default)]
     pub read_guard_hook_path: Option<String>,
+    /// Also report the receipt key breakdown of every runnable task (`--explain-cache-key`).
+    #[serde(default)]
+    pub explain_cache_keys: bool,
 }
 
 impl Default for NativeRequest {
@@ -125,6 +128,7 @@ impl Default for NativeRequest {
             audit_reads: false,
             audit_per_file: false,
             read_guard_hook_path: None,
+            explain_cache_keys: false,
         }
     }
 }
@@ -139,6 +143,7 @@ pub enum Operation {
     Hotspots,
     ExpandManifest,
     CheckBoundaries,
+    CacheDiff,
 }
 
 #[derive(Debug, Serialize)]
@@ -189,6 +194,10 @@ pub struct OperationResult {
     pub manifest: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boundaries: Option<BoundariesResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_keys: Option<Vec<TaskCacheKey>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_diff: Option<CacheDiffResult>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -222,22 +231,6 @@ pub struct ResolvedScope {
     pub full_fallback: bool,
 }
 
-/// Planner-computed receipt cache inputs for one runnable task.
-///
-/// The planner is the single source of truth for what inputs can affect a task; the receipt cache
-/// hashes strictly from this structure and fails closed whenever `cacheable` is `false` or absent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskCacheInputs {
-    pub cacheable: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub project_roots: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub impact_paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub extra_files: Vec<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDecision {
@@ -254,8 +247,17 @@ pub struct TaskDecision {
     pub reached_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selected_files: Vec<String>,
+    /// The `selectedFiles` a proven change reaches and no uncertainty does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub certain_files: Vec<String>,
+    /// The `selectedFiles` that own or import an uncertain module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub widened_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_inputs: Option<TaskCacheInputs>,
+    /// Receipt inputs of each selected test file on its own, for a cacheable narrowed task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_cache_inputs: Option<TaskFileCacheInputs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_guard_allowlist: Option<TaskReadGuardAllowlist>,
 }
@@ -362,6 +364,11 @@ pub struct PlanCounts {
     pub skip_proven_unaffected: usize,
 }
 
+pub use crate::protocol_cache::{
+    CacheDiffChange, CacheDiffComponent, CacheDiffEntry, CacheDiffResult, CacheDiffSide,
+    ExplainedReceiptKey, FileCacheInputs, ReceiptKeyBreakdown, ReceiptKeyComponent,
+    ReceiptKeyEntry, TaskCacheInputs, TaskCacheKey, TaskFileCacheInputs, TaskModuleClosure,
+};
 pub use crate::protocol_diagnose::{
     CouplingHotspot, DiagnoseRemediation, DiagnoseResult, DiagnoseSummary, FallbackTrap,
     RemediationSafety, WideningCulprit,

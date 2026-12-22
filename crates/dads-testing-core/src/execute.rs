@@ -9,12 +9,10 @@ use crate::graph::DependencyGraph;
 use crate::hotspots::build_hotspots;
 use crate::manifest::{DEFAULT_MANIFEST_PATH, TestingManifest, load_manifest, validate_manifest};
 use crate::manifest_source::{load_declared_manifest, request_declares_manifest};
-use crate::plan::{PlanFilters, build_plan};
+use crate::operation_result::{empty_plan_for, result_for};
+use crate::plan::{PlanFilters, PlanWorkspace, build_plan};
 use crate::plan_file::{load_plan_file, plan_file_missing_read_guard_allowlists};
-use crate::protocol::{
-    NativeRequest, NativeResponse, Operation, OperationResult, PROTOCOL_SCHEMA_VERSION, PlanCounts,
-    PlanResult, ReadGuardMode, ResolvedScope,
-};
+use crate::protocol::{NativeRequest, NativeResponse, Operation, OperationResult, ReadGuardMode};
 use crate::receipts::{ManifestIdentity, TaskReceiptStore};
 use crate::request_validate::validate_request;
 use crate::scheduler::{self, LocalProcessExecutor, TaskExecutor};
@@ -135,6 +133,7 @@ pub fn plan_file_needs_graph_for_read_guard(request: &NativeRequest) -> bool {
         shard: request.shard,
         shard_weights: &request.shard_weights,
         enforce_declared_reads: effective_enforce,
+        explains_file_receipts: false,
     };
     plan_file_missing_read_guard_allowlists(&workspace_root, plan_file, &manifest, &filters)
 }
@@ -221,6 +220,9 @@ fn execute(
             Ok(result)
         }
         Operation::CheckBoundaries => execute_check_boundaries(&request, graph),
+        Operation::CacheDiff => Err(message(
+            "cache-diff compares two workspace states and is answered by the host that owns the receipt store.",
+        )),
         Operation::Plan | Operation::Run => execute_plan_or_run(
             request,
             &workspace_root,
@@ -252,14 +254,23 @@ fn execute_plan_or_run(
         shard: request.shard,
         shard_weights: &request.shard_weights,
         enforce_declared_reads: effective_enforce,
+        explains_file_receipts: request.cache || request.operation == Operation::Plan,
     };
     let plan = if let Some(plan_file) = request.plan_file.as_deref() {
         load_plan_file(workspace_root, plan_file, manifest, &filters, request.jobs)?
     } else {
-        let scope = resolve_scope(&request, workspace_root)?;
+        let scope = resolve_scope(
+            &request,
+            workspace_root,
+            manifest.workspace.ignore_outside_root,
+        )?;
+        let manifest_path = workspace_relative_manifest(&manifest_identity, workspace_root);
         build_plan(
             manifest,
-            workspace_root,
+            &PlanWorkspace {
+                root: workspace_root,
+                manifest_path: manifest_path.as_deref(),
+            },
             &scope,
             &request.task_ids,
             &filters,
@@ -267,6 +278,18 @@ fn execute_plan_or_run(
             graph,
         )?
     };
+    // Keys are explained before anything runs, because a task may rewrite its own inputs.
+    let cache_keys = receipts
+        .filter(|_| request.explain_cache_keys)
+        .map(|store| {
+            scheduler::explain_receipt_keys(
+                manifest,
+                workspace_root,
+                manifest_identity,
+                &plan,
+                store,
+            )
+        });
     if request.operation == Operation::Run {
         let read_guard_mode = if request.audit_reads {
             Some(ReadGuardMode::Audit)
@@ -294,9 +317,23 @@ fn execute_plan_or_run(
         )?;
         let mut result = result_for("run", plan);
         result.run = Some(run);
+        result.cache_keys = cache_keys;
         return Ok(result);
     }
-    Ok(result_for("plan", plan))
+    let mut result = result_for("plan", plan);
+    result.cache_keys = cache_keys;
+    Ok(result)
+}
+
+fn workspace_relative_manifest(
+    identity: &ManifestIdentity<'_>,
+    workspace_root: &Path,
+) -> Option<String> {
+    let ManifestIdentity::File(path) = identity else {
+        return None;
+    };
+    let relative = path.strip_prefix(workspace_root).ok()?.to_str()?;
+    Some(relative.replace('\\', "/"))
 }
 
 fn execute_check_boundaries(
@@ -328,7 +365,8 @@ fn execute_check_boundaries(
         }
     };
     let changed_paths = if request.base.is_some() {
-        let scope = resolve_scope(request, &workspace_root)?;
+        // The graph holds only workspace modules, so changes outside the root cannot match one.
+        let scope = resolve_scope(request, &workspace_root, true)?;
         if scope.full_fallback {
             None
         } else {
@@ -352,19 +390,6 @@ fn execute_check_boundaries(
     Ok(op)
 }
 
-fn result_for(operation: &str, plan: PlanResult) -> OperationResult {
-    OperationResult {
-        operation: operation.into(),
-        plan,
-        run: None,
-        diagnose: None,
-        doctor: None,
-        hotspots: None,
-        manifest: None,
-        boundaries: None,
-    }
-}
-
 fn load_optional_manifest_for_boundaries(
     request: &NativeRequest,
     workspace_root: &Path,
@@ -375,26 +400,4 @@ fn load_optional_manifest_for_boundaries(
         return Ok(Some(manifest));
     }
     Ok(None)
-}
-
-fn empty_plan_for(kind: &str) -> PlanResult {
-    PlanResult {
-        schema_version: PROTOCOL_SCHEMA_VERSION,
-        scope: ResolvedScope {
-            kind: kind.into(),
-            base: None,
-            head: None,
-            changed_paths: Vec::new(),
-            full_fallback: false,
-        },
-        tasks: Vec::new(),
-        issues: Vec::new(),
-        complete: true,
-        counts: PlanCounts {
-            run: 0,
-            skip_proven_unaffected: 0,
-        },
-        shard: None,
-        workspace_fingerprint: None,
-    }
 }

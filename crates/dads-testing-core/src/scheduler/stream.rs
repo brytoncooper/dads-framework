@@ -16,6 +16,17 @@ pub(super) fn emit_cached(enabled: bool, task_id: &str) {
     let _ = writeln!(io::stderr(), "[dad-test] CACHED {task_id}");
 }
 
+pub(super) fn emit_cached_files(enabled: bool, task_id: &str, cached: usize, remaining: usize) {
+    if !enabled {
+        return;
+    }
+    let total = cached + remaining;
+    let _ = writeln!(
+        io::stderr(),
+        "[dad-test] CACHED {cached} of {total} files of {task_id}"
+    );
+}
+
 pub(super) fn emit_start(enabled: bool, task_ids: &[&str]) {
     if !enabled || task_ids.is_empty() {
         return;

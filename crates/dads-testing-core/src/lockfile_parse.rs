@@ -67,6 +67,8 @@ pub(crate) struct PackageSnapshot {
     pub(crate) peer: bool,
     pub(crate) has_bin: bool,
     pub(crate) has_install_script: bool,
+    /// A symlink to a workspace directory (`workspaces` or a `"file:..."` dependency).
+    pub(crate) is_link: bool,
     pub(crate) deps: BTreeSet<String>,
 }
 
@@ -121,6 +123,7 @@ pub(crate) fn parse_lockfile_v3_packages(raw: &str) -> Option<BTreeMap<String, P
                     .get("hasInstallScript")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                is_link: obj.get("link").and_then(Value::as_bool).unwrap_or(false),
                 deps,
             },
         );

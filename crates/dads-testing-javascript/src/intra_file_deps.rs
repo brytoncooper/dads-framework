@@ -7,9 +7,9 @@
 //! propagating every own export of the module.
 
 use crate::facts::{JsImportFact, JsImportKind};
-use crate::intra_file_purity::{
-    DeclNode, PurityContext, find_root_symbol, record_pure_declaration, record_pure_default_export,
-};
+use crate::intra_file_purity::{DeclNode, PurityContext, find_root_symbol};
+use crate::spans::span_is_contained_by;
+use crate::top_level_classification::classify_top_level_statements;
 use oxc_ast::ast::{Program, Statement};
 use oxc_semantic::Semantic;
 use oxc_span::{GetSpan, Span};
@@ -19,10 +19,10 @@ use oxc_syntax::module_record::{
 use oxc_syntax::symbol::SymbolId;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-pub(crate) fn attach_intra_file_export_deps(
-    program: &Program<'_>,
+pub(crate) fn attach_intra_file_export_deps<'a>(
+    program: &'a Program<'a>,
     module_record: &ModuleRecord<'_>,
-    semantic: &Semantic<'_>,
+    semantic: &'a Semantic<'a>,
     has_uncertainties: bool,
     imports: &mut [JsImportFact],
 ) {
@@ -92,36 +92,27 @@ fn attach_indirect_reexport_deps(module_record: &ModuleRecord<'_>, imports: &mut
     }
 }
 
-pub(crate) fn collect_pure_top_level_decls(
-    program: &Program<'_>,
-    semantic: &Semantic<'_>,
-    pure_factories: &[String],
+/// Declaration ownership for a module whose every own statement is side-effect-free, or `None`.
+/// Bare `import "./x"` lines are tolerated here: their effects belong to the imported module, and
+/// callers that care check them with `has_bare_side_effect_import`.
+pub(crate) fn collect_pure_top_level_decls<'a>(
+    program: &'a Program<'a>,
+    semantic: &'a Semantic<'a>,
+    pure_factories: &'a [String],
 ) -> Option<Vec<(Span, DeclNode)>> {
     let ctx = PurityContext {
         semantic,
         pure_factories,
     };
-    let mut decls = Vec::new();
-    for stmt in &program.body {
-        match stmt {
-            Statement::ImportDeclaration(_)
-            | Statement::ExportAllDeclaration(_)
-            | Statement::ExportNamedDeclaration(_)
-            | Statement::ExportFromDeclaration(_)
-            | Statement::EmptyStatement(_) => {}
-            Statement::ExportDeclaration(export) => {
-                record_pure_declaration(&export.declaration, &ctx, &mut decls)?;
-            }
-            Statement::ExportDefaultDeclaration(export) => {
-                record_pure_default_export(&export.declaration, export.span, &ctx, &mut decls)?;
-            }
-            other => {
-                let decl = other.as_declaration()?;
-                record_pure_declaration(decl, &ctx, &mut decls)?;
-            }
-        }
-    }
-    Some(decls)
+    let classified = classify_top_level_statements(program, &ctx);
+    classified
+        .effectful_nodes
+        .iter()
+        .all(|node| {
+            matches!(node, DeclNode::EffectfulStmt(index)
+                if matches!(program.body.get(*index), Some(Statement::ImportDeclaration(_))))
+        })
+        .then_some(classified.decl_spans)
 }
 
 pub(crate) fn collect_bare_export_spans(program: &Program<'_>) -> Vec<Span> {
@@ -191,7 +182,39 @@ pub(crate) fn map_nodes_to_export_names(
                 .insert(export_name);
         }
     }
+    map_forwarded_imports(module_record, semantic, &mut map);
     map
+}
+
+/// `import { a } from "./x"; export { a as b };` is an indirect entry with no local name, so the
+/// import binding is found by the reference its export specifier holds. Without this, a change to
+/// `a` would reach the forwarding module and stop there.
+fn map_forwarded_imports(
+    module_record: &ModuleRecord<'_>,
+    semantic: &Semantic<'_>,
+    map: &mut BTreeMap<DeclNode, BTreeSet<String>>,
+) {
+    if module_record.indirect_export_entries.is_empty() {
+        return;
+    }
+    let scoping = semantic.scoping();
+    for symbol in scoping.symbol_ids() {
+        if !scoping.symbol_flags(symbol).is_import() {
+            continue;
+        }
+        for reference in scoping.get_resolved_references(symbol) {
+            let reference_span = semantic.nodes().get_node(reference.node_id()).span();
+            for entry in &module_record.indirect_export_entries {
+                if span_is_contained_by(reference_span, entry.span)
+                    && let Some(export_name) = export_name_str(&entry.export_name)
+                {
+                    map.entry(DeclNode::Symbol(symbol))
+                        .or_default()
+                        .insert(export_name);
+                }
+            }
+        }
+    }
 }
 
 fn export_name_str(name: &ExportExportName<'_>) -> Option<String> {

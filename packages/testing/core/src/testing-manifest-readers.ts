@@ -33,6 +33,12 @@ export function readString(value: unknown, where: string, subject: string): stri
   return value;
 }
 
+export function readOptionalBoolean(value: unknown, where: string, subject: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new Error(`${subject}: ${where} must be a boolean`);
+  return value;
+}
+
 export function readStringArray(value: unknown, where: string, subject: string): readonly string[] {
   return readArray(value, where, subject).map((entry, index) =>
     readString(entry, `${where}[${String(index)}]`, subject),

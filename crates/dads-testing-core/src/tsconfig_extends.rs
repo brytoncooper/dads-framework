@@ -1,6 +1,6 @@
 //! Walking `tsconfig*.json` `"extends"` chains (including sideways cross-package presets,
 //! TypeScript 5 array `extends`, extensionless specifiers, and workspace-symlinked `node_modules`
-//! presets) for planner widening, `v5` cache receipts, and read-guard allowlists.
+//! presets) for planner widening, cache receipts, and read-guard allowlists.
 
 use crate::tsconfig_parse::parse_tsconfig_jsonc;
 use serde_json::Value;

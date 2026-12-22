@@ -7,13 +7,13 @@
 //! Any parse error, missing base/head file, or change outside `compilerOptions.paths` stays
 //! strictly fail-closed.
 
+use crate::git::read_git_file;
 use crate::graph::DependencyGraph;
 use crate::protocol::{IssueScope, IssueSeverity, PlanIssue, ResolvedScope};
+use crate::scope::{is_outside_workspace, read_target_file};
 use crate::tsconfig_parse::{TsconfigDiff, diff_tsconfig_paths};
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 #[derive(Debug, Default)]
 pub(crate) struct TsconfigImpactReport {
@@ -39,7 +39,7 @@ pub(crate) fn analyze_tsconfig_impact(
         .changed_paths
         .iter()
         .map(String::as_str)
-        .filter(|path| is_tsconfig_path(path))
+        .filter(|path| is_tsconfig_path(path) && !is_outside_workspace(path))
         .collect();
     if changed_tsconfigs.is_empty() {
         return report;
@@ -164,31 +164,5 @@ fn analyze_one_tsconfig(
                 )
             });
         }
-    }
-}
-
-fn read_git_file(workspace_root: &Path, rev: &str, relative_path: &str) -> Option<String> {
-    let spec = format!("{rev}:{relative_path}");
-    let output = Command::new("git")
-        .args(["show", &spec])
-        .current_dir(workspace_root)
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8(output.stdout).ok())
-        .flatten()
-}
-
-fn read_target_file(
-    workspace_root: &Path,
-    scope: &ResolvedScope,
-    relative_path: &str,
-) -> Option<String> {
-    if scope.kind == "commit-to-commit" {
-        read_git_file(workspace_root, scope.head.as_deref()?, relative_path)
-    } else {
-        fs::read_to_string(workspace_root.join(relative_path)).ok()
     }
 }

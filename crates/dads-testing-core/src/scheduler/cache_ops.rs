@@ -1,19 +1,18 @@
 //! Task preparation, parallel receipt key hashing, and parallel L2 lookups using scoped threads.
 
-use super::progress::{PreparedTask, RunProgress, TaskStatus, rebase_file_for_cwd};
+use super::file_receipts::FileReceipts;
+use super::progress::{PreparedTask, RunProgress, TaskStatus};
 use super::read_guard::should_guard_task;
 use super::read_guard_allowlist::AllowlistBuilder;
-use super::receipt_keys::compute_task_receipt_key;
+use super::receipt_keys::{KeyInput, ReceiptKeyContext, compute_keys_parallel, planned_execution};
 use super::results::cached_task_result;
 use super::stream;
-use crate::discover_vitest_tiers::DADS_TEST_EXPLICIT_FILES_ENV;
 use crate::execute::{TestingError, message};
 use crate::graph::DependencyGraph;
-use crate::manifest::{DeclaredTask, TaskExecution, TestingManifest};
-use crate::protocol::{PlanResult, TaskCacheInputs};
-use crate::receipts::{ManifestIdentity, TaskReceiptEntry, TaskReceiptStore};
+use crate::manifest::{DeclaredTask, TestingManifest};
+use crate::protocol::PlanResult;
+use crate::receipts::{TaskReceiptEntry, TaskReceiptStore};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
@@ -43,20 +42,11 @@ pub(super) fn spawn_upload_pool<'scope, 'env>(
     Some(tx)
 }
 
-struct KeyInput<'a> {
-    task: &'a DeclaredTask,
-    execution: &'a TaskExecution,
-    selected_files: &'a [String],
-    cache_inputs: Option<&'a TaskCacheInputs>,
-    should_hash: bool,
-}
-
 /// Resolves planned decisions against the manifest in plan order and computes receipt keys in
 /// parallel when caching is enabled.
 pub(super) fn prepare_tasks(
     manifest: &TestingManifest,
-    workspace_root: &Path,
-    manifest_identity: ManifestIdentity<'_>,
+    context: &ReceiptKeyContext<'_>,
     plan: &PlanResult,
     receipts: Option<&dyn TaskReceiptStore>,
     graph: Option<&DependencyGraph>,
@@ -82,18 +72,8 @@ pub(super) fn prepare_tasks(
         let task = declared
             .get(decision.id.as_str())
             .ok_or_else(|| message(format!("Unknown task {}.", decision.id)))?;
-        let mut execution = task.execution.clone();
-        let base_args_len = execution.args.len();
-        if !decision.selected_files.is_empty() {
-            execution
-                .env
-                .insert(DADS_TEST_EXPLICIT_FILES_ENV.to_owned(), "1".to_owned());
-            for file in &decision.selected_files {
-                execution
-                    .args
-                    .push(rebase_file_for_cwd(file, execution.cwd.as_deref()));
-            }
-        }
+        let execution = planned_execution(task, &decision.selected_files);
+        let base_args_len = task.execution.args.len();
         let dependencies = task
             .depends_on
             .iter()
@@ -131,11 +111,12 @@ pub(super) fn prepare_tasks(
                 execution,
                 selected_files,
                 cache_inputs: *cache_inputs,
+                excluded_files: &[],
                 should_hash: *should_hash,
             },
         )
         .collect();
-    let keys = compute_keys_parallel(receipts, &key_inputs, manifest_identity, workspace_root);
+    let keys = compute_keys_parallel(receipts, &key_inputs, context);
     Ok(staged
         .into_iter()
         .zip(keys)
@@ -152,145 +133,49 @@ pub(super) fn prepare_tasks(
                 selected_files: selected.to_vec(),
                 base_args_len,
                 allowlist,
+                file_keys: BTreeMap::new(),
+                cached_files: 0,
+                attributes_files: false,
             },
         )
         .collect())
 }
 
-fn compute_keys_parallel(
-    receipts: Option<&dyn TaskReceiptStore>,
-    inputs: &[KeyInput<'_>],
-    manifest_identity: ManifestIdentity<'_>,
-    workspace_root: &Path,
-) -> Vec<Option<String>> {
-    let Some(store) = receipts else {
-        return vec![None; inputs.len()];
-    };
-    let hashable_count = inputs.iter().filter(|item| item.should_hash).count();
-    if hashable_count <= 1 {
-        return inputs
-            .iter()
-            .map(|item| {
-                if item.should_hash {
-                    compute_task_receipt_key(
-                        Some(store),
-                        item.task,
-                        item.execution,
-                        item.selected_files,
-                        item.cache_inputs,
-                        manifest_identity,
-                        workspace_root,
-                    )
-                } else {
-                    None
-                }
-            })
-            .collect();
-    }
-    let worker_count = hashable_count.clamp(1, MAX_CACHE_WORKERS);
-    let chunk_size = inputs.len().div_ceil(worker_count);
-    let mut keys = vec![None; inputs.len()];
-    thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for (chunk_idx, chunk) in inputs.chunks(chunk_size).enumerate() {
-            let offset = chunk_idx * chunk_size;
-            handles.push(scope.spawn(move || {
-                let mut local = Vec::with_capacity(chunk.len());
-                for item in chunk {
-                    let key = if item.should_hash {
-                        compute_task_receipt_key(
-                            Some(store),
-                            item.task,
-                            item.execution,
-                            item.selected_files,
-                            item.cache_inputs,
-                            manifest_identity,
-                            workspace_root,
-                        )
-                    } else {
-                        None
-                    };
-                    local.push(key);
-                }
-                (offset, local)
-            }));
-        }
-        for handle in handles {
-            if let Ok((offset, local)) = handle.join() {
-                for (i, key) in local.into_iter().enumerate() {
-                    if let Some(slot) = keys.get_mut(offset + i) {
-                        *slot = key;
-                    }
-                }
-            }
-        }
-    });
-    keys
-}
-
-/// Looks up receipts for all `ready` tasks concurrently (up to 16 scoped threads), preserving the
-/// exact input order of `ready`.
-pub(super) fn lookup_receipts_parallel(
+/// Looks up every key concurrently (up to 16 scoped threads), preserving the order of `keys`.
+pub(super) fn lookup_keys_parallel(
     store: &dyn TaskReceiptStore,
-    prepared: &[PreparedTask],
-    ready: &[usize],
-) -> Vec<(usize, Option<TaskReceiptEntry>)> {
-    if ready.len() <= 1 {
-        return ready
-            .iter()
-            .map(|&index| {
-                let entry = prepared[index]
-                    .receipt_key
-                    .as_deref()
-                    .and_then(|key| store.lookup(key));
-                (index, entry)
-            })
-            .collect();
+    keys: &[Option<&str>],
+) -> Vec<Option<TaskReceiptEntry>> {
+    let look_up = |key: &Option<&str>| key.and_then(|key| store.lookup(key));
+    if keys.len() <= 1 {
+        return keys.iter().map(look_up).collect();
     }
-    let worker_count = ready.len().clamp(1, MAX_CACHE_WORKERS);
-    let chunk_size = ready.len().div_ceil(worker_count);
-    let mut results: Vec<Option<(usize, Option<TaskReceiptEntry>)>> =
-        (0..ready.len()).map(|_| None).collect();
+    let chunk_size = keys.len().div_ceil(MAX_CACHE_WORKERS);
+    let mut entries: Vec<Option<TaskReceiptEntry>> = keys.iter().map(|_| None).collect();
     thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for (chunk_idx, chunk) in ready.chunks(chunk_size).enumerate() {
-            let offset = chunk_idx * chunk_size;
-            handles.push(scope.spawn(move || {
-                let mut local = Vec::with_capacity(chunk.len());
-                for &index in chunk {
-                    let entry = prepared[index]
-                        .receipt_key
-                        .as_deref()
-                        .and_then(|key| store.lookup(key));
-                    local.push((index, entry));
+        for (chunk, found) in keys.chunks(chunk_size).zip(entries.chunks_mut(chunk_size)) {
+            scope.spawn(move || {
+                for (key, slot) in chunk.iter().zip(found) {
+                    *slot = look_up(key);
                 }
-                (offset, local)
-            }));
-        }
-        for handle in handles {
-            if let Ok((offset, local)) = handle.join() {
-                for (i, item) in local.into_iter().enumerate() {
-                    if let Some(slot) = results.get_mut(offset + i) {
-                        *slot = Some(item);
-                    }
-                }
-            }
+            });
         }
     });
-    results.into_iter().flatten().collect()
+    entries
 }
 
 /// Checks each newly ready task against the receipt store at most once per run, applying cached
-/// hits immediately while preserving exact `ready` order for tasks that must execute.
+/// hits immediately while preserving exact `ready` order for tasks that must execute. A narrowed
+/// task without a receipt of its own is left with only the test files that have none either.
 pub(super) fn serve_cached_receipts(
-    prepared: &[PreparedTask],
+    prepared: &mut [PreparedTask],
     ready: &[usize],
-    receipts: Option<&dyn TaskReceiptStore>,
+    file_receipts: Option<&FileReceipts<'_>>,
     checked_cache: &mut [bool],
     progress: &mut RunProgress,
     stream_enabled: bool,
 ) -> (Vec<usize>, bool) {
-    let Some(store) = receipts else {
+    let Some(receipts) = file_receipts else {
         return (ready.to_vec(), false);
     };
     let unchecked: Vec<usize> = ready
@@ -298,15 +183,38 @@ pub(super) fn serve_cached_receipts(
         .copied()
         .filter(|&index| !checked_cache.get(index).copied().unwrap_or(false))
         .collect();
+    let keys: Vec<Option<&str>> = unchecked
+        .iter()
+        .map(|&index| prepared[index].receipt_key.as_deref())
+        .collect();
+    let entries = lookup_keys_parallel(receipts.store, &keys);
     let mut hits = BTreeMap::new();
-    if !unchecked.is_empty() {
-        for (index, maybe_entry) in lookup_receipts_parallel(store, prepared, &unchecked) {
-            if let Some(slot) = checked_cache.get_mut(index) {
-                *slot = true;
-            }
-            if let Some(entry) = maybe_entry {
-                hits.insert(index, entry);
-            }
+    for (&index, entry) in unchecked.iter().zip(entries) {
+        if let Some(slot) = checked_cache.get_mut(index) {
+            *slot = true;
+        }
+        let task = &mut prepared[index];
+        if let Some(entry) = entry {
+            progress.counts.cached_files += receipts.files_behind_whole_receipt(index, task);
+            hits.insert(index, entry);
+            continue;
+        }
+        receipts.serve_files(index, task);
+        if task.cached_files == 0 {
+            continue;
+        }
+        progress.counts.cached_files += task.cached_files;
+        let remaining = task.selected_files.len();
+        if remaining == 0 {
+            hits.insert(
+                index,
+                TaskReceiptEntry {
+                    stdout: None,
+                    stderr: None,
+                },
+            );
+        } else {
+            stream::emit_cached_files(stream_enabled, &task.id, task.cached_files, remaining);
         }
     }
     let mut to_spawn = Vec::with_capacity(ready.len());

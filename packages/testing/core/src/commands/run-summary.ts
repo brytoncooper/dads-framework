@@ -39,6 +39,8 @@ function renderCountsLine(
   ];
   const cached = run.counts.cached ?? 0;
   if (cached > 0) parts.push(`${String(cached)} cached`);
+  const cachedFiles = run.counts.cachedFiles ?? 0;
+  if (cachedFiles > 0) parts.push(`${String(cachedFiles)} test file${cachedFiles === 1 ? "" : "s"} cached`);
   if (run.counts.failed > 0) parts.push(`${String(run.counts.failed)} failed`);
   if (run.counts.blocked > 0) parts.push(`${String(run.counts.blocked)} blocked`);
   const savedMs = recordedSavedMilliseconds(plan.tasks, recordedProjectDurationsMs);

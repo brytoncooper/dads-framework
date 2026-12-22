@@ -1,7 +1,7 @@
 //! Synthetic `fs-dir:` directory-watch seeding and Option 3 `unresolved-fs-read` widening.
 
 use super::PlanEvidence;
-use crate::graph::DependencyGraph;
+use crate::graph::{DependencyGraph, GraphUncertainty};
 use crate::manifest::{ImpactMode, TaskKind, TestingManifest};
 use crate::protocol::{IssueScope, IssueSeverity, PlanIssue};
 use crate::scope::{deepest_project_for_path, is_isolated_test_file};
@@ -175,12 +175,7 @@ pub(super) fn widen_unresolved_module_importers_on_delete<'a>(
     let seeds: Vec<String> = graph
         .uncertainties()
         .into_iter()
-        .filter(|u| {
-            matches!(
-                u.code.as_str(),
-                "unresolved-local-module" | "unresolved-bare-module" | "unresolved-module-scheme"
-            )
-        })
+        .filter(GraphUncertainty::is_unresolved_import)
         .map(|u| u.path)
         .collect();
     if seeds.is_empty() {
@@ -248,6 +243,7 @@ fn widen_reached_unresolved_projects<'a>(
             .or_default()
             .insert(reached_path.clone());
         evidence.reachability_impacted_projects.insert(id);
+        evidence.uncertainty_sites.record(graph, id, reached_path);
         let local_only = is_isolated_test_file(reached_path, manifest, graph);
         if local_only {
             evidence.local_uncertainty_impacted_projects.insert(id);
@@ -343,6 +339,7 @@ pub(super) fn record_missing_frontend<'a>(
         .typecheck_uncertainty_impacted_projects
         .extend(&changed);
     for project in changed {
+        evidence.uncertainty_sites.record_unlocated(project);
         evidence
             .issue_indexes_by_project
             .entry(project)

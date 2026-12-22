@@ -1,6 +1,7 @@
 //! Why each declared task runs or is skipped. The reason is chosen from the strongest evidence
 //! that applies, and the same evidence is turned into the located causes the decision cites.
 use super::cache_inputs::CacheInputIndex;
+use super::file_widening::NarrowedFiles;
 use super::{PlanEvidence, Selection};
 use crate::execute::{TestingError, message};
 use crate::graph::DependencyGraph;
@@ -19,6 +20,7 @@ pub(super) struct DecisionInputs<'a> {
     pub(super) selection: &'a Selection<'a>,
     pub(super) cache_index: &'a CacheInputIndex<'a>,
     pub(super) allowlist_builder: Option<&'a AllowlistBuilder<'a>>,
+    pub(super) explains_file_receipts: bool,
 }
 
 pub(super) fn explain_decisions(
@@ -46,6 +48,7 @@ pub(super) fn explain_decisions(
         sql_selected_tasks: &evidence.sql_selected_tasks,
         lockfile_handled_paths: &evidence.lockfile_handled_paths,
         tsconfig_handled_paths: &evidence.tsconfig_handled_paths,
+        boundaries: &evidence.boundaries,
     };
     let mut decisions = Vec::new();
     for id in task_order(&manifest.tasks)? {
@@ -66,15 +69,20 @@ pub(super) fn explain_decisions(
         } else {
             Vec::new()
         };
-        let selected_files = if run && task.impact.mode == ImpactMode::Reachability {
+        let narrowed = if run && task.impact.mode == ImpactMode::Reachability {
             evidence
                 .narrowed_files_for_task(task, scope)
                 .unwrap_or_default()
         } else {
-            Vec::new()
+            NarrowedFiles::default()
         };
+        let selected_files = narrowed.selected();
         let cache_inputs =
             run.then(|| cache_index.for_task(task, scope, evidence, &selected_files));
+        let file_cache_inputs = inputs
+            .explains_file_receipts
+            .then(|| cache_index.for_selected_files(task, scope, evidence, &selected_files))
+            .flatten();
         let read_guard_allowlist = allowlist_builder.and_then(|builder| {
             (run && should_guard_task(&task.kind, &task.execution))
                 .then(|| builder.for_task_parts(task, &selected_files, cache_inputs.as_ref()))
@@ -92,7 +100,10 @@ pub(super) fn explain_decisions(
             causes: causes.for_task(task, reason),
             reached_files,
             selected_files,
+            certain_files: narrowed.certain.into_iter().collect(),
+            widened_files: narrowed.widened.into_iter().collect(),
             cache_inputs,
+            file_cache_inputs,
             read_guard_allowlist,
             id,
         });
@@ -126,15 +137,15 @@ fn decision_reason(
         return ("impact-always", "explicit", false);
     }
     if run
-        && matches!(
-            task.impact.mode,
-            ImpactMode::ChangedFiles | ImpactMode::Reachability
-        )
-        && causes.has_changed_file_input(task)
+        && (evidence.boundaries.selects(task)
+            || matches!(
+                task.impact.mode,
+                ImpactMode::ChangedFiles | ImpactMode::Reachability
+            ) && causes.has_changed_file_input(task))
     {
         return ("changed-file-input", "explicit", false);
     }
-    if run && task.impact.mode == ImpactMode::Reachability && evidence.is_widened_for_task(task) {
+    if run && task.impact.mode == ImpactMode::Reachability && evidence.is_run_widened(task, scope) {
         return ("graph-uncertainty-project-fallback", "conservative", true);
     }
     if run

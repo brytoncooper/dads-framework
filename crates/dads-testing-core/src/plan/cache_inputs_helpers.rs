@@ -19,6 +19,7 @@ pub(super) fn uncacheable_inputs() -> TaskCacheInputs {
         project_roots: Vec::new(),
         impact_paths: Vec::new(),
         extra_files: Vec::new(),
+        module_closure: None,
     }
 }
 
@@ -86,6 +87,7 @@ pub(super) fn expand_project_dependency_roots<'a>(
     seed_projects: &BTreeSet<&'a str>,
     owner_project: &'a str,
     expand_owner_via_unified: bool,
+    binds_owner_fallback: impl Fn(&str) -> bool,
 ) -> Option<BTreeSet<String>> {
     let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();
@@ -99,7 +101,8 @@ pub(super) fn expand_project_dependency_roots<'a>(
         let project = projects_by_id.get(project_id)?;
         roots.insert(project.root.clone());
         for dep in &project.fallback_dependencies {
-            if visited.insert(dep.as_str()) {
+            let is_bound = project_id != owner_project || binds_owner_fallback(dep);
+            if is_bound && visited.insert(dep.as_str()) {
                 queue.push_back((dep.as_str(), true));
             }
         }

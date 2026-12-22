@@ -78,6 +78,16 @@ pub struct GraphUncertainty {
     #[serde(default)]
     pub location: Option<SourceLocation>,
 }
+impl GraphUncertainty {
+    /// True for an import no module could be found for. Deleting any file can be what broke it,
+    /// so these widen their importers on every delete.
+    pub(crate) fn is_unresolved_import(&self) -> bool {
+        matches!(
+            self.code.as_str(),
+            "unresolved-local-module" | "unresolved-bare-module" | "unresolved-module-scheme"
+        )
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum GraphUncertaintyScope {
     #[default]

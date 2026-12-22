@@ -75,7 +75,18 @@ pub(crate) fn load_plan_file(
             PROTOCOL_SCHEMA_VERSION
         )));
     }
-    verify_plan_freshness(workspace_root, &resolved, manifest, &plan)?;
+    let freshness = verify_plan_freshness(workspace_root, &resolved, manifest, &plan)?;
+    if freshness == PlanFreshness::Unverified {
+        // A closure recorded for other sources may miss an import they gained, so receipt keys
+        // fall back to whole tsconfig and lockfile bytes, and no file is keyed without the rest of
+        // its project.
+        for decision in &mut plan.tasks {
+            decision.file_cache_inputs = None;
+            if let Some(inputs) = decision.cache_inputs.as_mut() {
+                inputs.module_closure = None;
+            }
+        }
+    }
 
     let task_by_id: BTreeMap<&str, &DeclaredTask> = manifest
         .tasks
@@ -132,25 +143,34 @@ fn resolve_plan_path(workspace_root: &Path, raw_path: &str) -> PathBuf {
     }
 }
 
+/// Whether a plan is known to describe the workspace it is about to run in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanFreshness {
+    Verified,
+    Unverified,
+}
+
+/// Refuses a stale plan that skips anything. A plan that runs every task skips nothing it could
+/// get wrong, so staleness only costs it the evidence recorded beside its decisions.
 fn verify_plan_freshness(
     workspace_root: &Path,
     plan_file: &Path,
     manifest: &TestingManifest,
     plan: &PlanResult,
-) -> Result<(), TestingError> {
-    if !plan.tasks.iter().any(|task| task.decision != "run") {
-        return Ok(());
-    }
+) -> Result<PlanFreshness, TestingError> {
+    let skips_work = plan.tasks.iter().any(|task| task.decision != "run");
     let Some(expected) = &plan.workspace_fingerprint else {
-        return Ok(());
+        return Ok(PlanFreshness::Unverified);
     };
-    let actual = compute_workspace_fingerprint(workspace_root, &manifest.workspace.ignore_paths)
-        .ok_or_else(|| {
-            message(format!(
-                "--plan-file '{}' cannot verify workspace freshness because Git state is unavailable. Re-run dad-test plan.",
-                plan_file.display()
-            ))
-        })?;
+    let Some(actual) = compute_workspace_fingerprint(workspace_root, &manifest.workspace) else {
+        if !skips_work {
+            return Ok(PlanFreshness::Unverified);
+        }
+        return Err(message(format!(
+            "--plan-file '{}' cannot verify workspace freshness because Git state is unavailable. Re-run dad-test plan.",
+            plan_file.display()
+        )));
+    };
     let canonical_plan = plan_file
         .canonicalize()
         .unwrap_or_else(|_| plan_file.to_path_buf());
@@ -159,12 +179,15 @@ fn verify_plan_freshness(
         .ok()
         .map(|rel| rel.to_string_lossy().replace('\\', "/"));
     if !fingerprints_match(expected, &actual, excluded_rel.as_deref()) {
+        if !skips_work {
+            return Ok(PlanFreshness::Unverified);
+        }
         return Err(message(format!(
             "--plan-file '{}' is stale: workspace HEAD or working tree changed since the plan was generated. Re-run dad-test plan.",
             plan_file.display()
         )));
     }
-    Ok(())
+    Ok(PlanFreshness::Verified)
 }
 
 fn unwrap_plan_result(value: Value, path: &Path) -> Result<PlanResult, TestingError> {

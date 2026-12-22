@@ -14,7 +14,7 @@ use crate::manifest::{ImpactMode, TaskKind, TestingManifest};
 use crate::protocol::{IssueScope, IssueSeverity, PlanIssue, ResolvedScope};
 use crate::scope::{
     deepest_project_for_path, dynamic_import_scope_triggered, is_isolated_test_file,
-    path_matches_impact,
+    is_outside_workspace, path_matches_impact,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -32,6 +32,7 @@ pub(super) fn own_changed_paths<'a>(
     for changed_path in &scope.changed_paths {
         if evidence.lockfile_handled_paths.contains(changed_path)
             || evidence.tsconfig_handled_paths.contains(changed_path)
+            || evidence.boundaries.handles(changed_path)
         {
             continue;
         }
@@ -43,7 +44,12 @@ pub(super) fn own_changed_paths<'a>(
         {
             continue;
         }
-        match deepest_project_for_path(&manifest.projects, changed_path) {
+        let owner = if is_outside_workspace(changed_path) {
+            None
+        } else {
+            deepest_project_for_path(&manifest.projects, changed_path)
+        };
+        match owner {
             Some(project) => {
                 evidence.changed_projects.insert(project.id.as_str());
                 evidence
@@ -78,6 +84,7 @@ pub(super) fn own_changed_paths<'a>(
         .lockfile_seeded_modules
         .iter()
         .chain(&evidence.tsconfig_seeded_modules)
+        .chain(&evidence.boundaries.seeded_modules)
     {
         if let Some(project) = deepest_project_for_path(&manifest.projects, seeded) {
             evidence.changed_projects.insert(project.id.as_str());
@@ -201,6 +208,7 @@ pub(super) fn record_uncovered_paths<'a>(
             evidence.typecheck_reachability_impacted_projects.insert(id);
             evidence.uncertainty_impacted_projects.insert(id);
             evidence.typecheck_uncertainty_impacted_projects.insert(id);
+            evidence.uncertainty_sites.record_unlocated(id);
             let index = evidence.issues.len();
             evidence
                 .issue_indexes_by_project
@@ -310,6 +318,13 @@ pub(super) fn record_reachable_uncertainties<'a>(
         match owning_project {
             Some(project) => {
                 let local_only = is_isolated_test_file(&uncertainty.path, manifest, graph);
+                if for_runtime_tests {
+                    evidence.uncertainty_sites.record(
+                        graph,
+                        project.id.as_str(),
+                        &uncertainty.path,
+                    );
+                }
                 match (for_runtime_tests, local_only) {
                     (true, true) => {
                         evidence

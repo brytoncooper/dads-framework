@@ -1,7 +1,9 @@
-//! Attaching specialized fail-closed narrowing reports (lockfile, tsconfig `paths`, SQL) to
-//! `PlanEvidence` before general path ownership and graph widening run.
+//! Attaching specialized fail-closed narrowing reports (lockfile, tsconfig `paths`,
+//! `workspace.boundaries`, SQL) to `PlanEvidence` before general path ownership and graph widening
+//! run.
 
-use super::PlanEvidence;
+use super::{PlanEvidence, PlanWorkspace};
+use crate::boundaries_impact::analyze_boundaries_impact;
 use crate::graph::DependencyGraph;
 use crate::lockfile_impact::analyze_lockfile_impact;
 use crate::manifest::TestingManifest;
@@ -47,6 +49,27 @@ pub(super) fn attach_tsconfig_impact<'a>(
     attach_tsconfig_extends_impact(manifest, workspace_root, scope, evidence);
 }
 
+pub(super) fn attach_boundaries_impact(
+    manifest: &TestingManifest,
+    workspace: &PlanWorkspace<'_>,
+    scope: &ResolvedScope,
+    graph: Option<&DependencyGraph>,
+    evidence: &mut PlanEvidence<'_>,
+) {
+    if scope.full_fallback || evidence.full_fallback {
+        return;
+    }
+    let Some(manifest_path) = workspace.manifest_path else {
+        return;
+    };
+    if let Some((impact, issue)) =
+        analyze_boundaries_impact(manifest, workspace.root, manifest_path, scope, graph)
+    {
+        evidence.issues.push(issue);
+        evidence.boundaries = impact;
+    }
+}
+
 fn attach_tsconfig_extends_impact<'a>(
     manifest: &'a TestingManifest,
     workspace_root: &Path,
@@ -61,6 +84,7 @@ fn attach_tsconfig_extends_impact<'a>(
             path.ends_with(".json")
                 && !evidence.tsconfig_handled_paths.contains(*path)
                 && !evidence.lockfile_handled_paths.contains(*path)
+                && !evidence.boundaries.handles(path)
                 && !path.ends_with("/package-lock.json")
                 && *path != "package-lock.json"
                 && !manifest
@@ -157,6 +181,7 @@ fn mark_tsconfig_extends_project<'a>(
 ) {
     evidence.reachability_impacted_projects.insert(project_id);
     evidence.uncertainty_impacted_projects.insert(project_id);
+    evidence.uncertainty_sites.record_unlocated(project_id);
     evidence
         .typecheck_reachability_impacted_projects
         .insert(project_id);

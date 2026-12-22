@@ -96,7 +96,10 @@ fn receipt_key(
         project_roots,
         impact_paths: &empty,
         extra_files: &empty,
+        excluded_files: &empty,
         manifest: ManifestIdentity::File(&manifest),
+        manifest_slice: None,
+        module_closure: None,
         workspace_root: root,
     })
 }
@@ -171,7 +174,7 @@ fn write_fixture(root: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn sideways_multi_hop_and_array_tsconfig_extends_widen_planner_and_invalidate_v5_receipts()
+fn sideways_multi_hop_and_array_tsconfig_extends_widen_planner_and_invalidate_receipts()
 -> Result<(), Box<dyn Error>> {
     let root = fresh_repo("sideways-tsconfig-extends")?;
     write_fixture(&root)?;
@@ -190,7 +193,7 @@ fn sideways_multi_hop_and_array_tsconfig_extends_widen_planner_and_invalidate_v5
         "allowlist must include multi-hop sideways extends: {allow_web:?}"
     );
 
-    // 2. Compute baseline v5 receipt keys for web, admin, and cli.
+    // 2. Compute baseline receipt keys for web, admin, and cli.
     let store = FileReceiptStore::for_cache_dir(&root.join(".cache-receipts"));
     let web_before = receipt_key(&store, &root, "web:typecheck", &web_roots).ok_or("web key")?;
     let admin_before =

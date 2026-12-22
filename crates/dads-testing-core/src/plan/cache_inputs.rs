@@ -6,36 +6,37 @@
 
 use super::PlanEvidence;
 use super::cache_inputs_helpers::{
-    collect_seed_modules, expand_project_dependency_roots, is_closure_breaking_uncertainty,
-    is_ignored_path, snapshot_pattern_globs, uncacheable_inputs,
+    expand_project_dependency_roots, is_closure_breaking_uncertainty, is_ignored_path,
+    snapshot_pattern_globs, uncacheable_inputs,
 };
+use super::forward_closure::ForwardClosure;
+use super::module_closure::blocks_compiler;
+use super::project_graph::ProjectEdges;
 use super::widening_fs::{FS_DIR_PREFIX, is_ambient_dts_path};
-use crate::graph::{DependencyGraph, ImportKind, ModuleNode};
+use crate::graph::{DependencyGraph, ModuleNode};
 use crate::manifest::{DeclaredTask, ImpactMode, Project, TaskKind, TestingManifest};
-use crate::protocol::{ResolvedScope, TaskCacheInputs};
-use crate::scope::{deepest_project_for_path, path_is_inside, path_matches_impact};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-
-struct ForwardClosure {
-    visited_nodes: BTreeSet<usize>,
-    dynamic_scope_paths: BTreeSet<String>,
-    file_read_targets: BTreeSet<String>,
-    file_read_dirs: BTreeSet<String>,
-    using_full_project: bool,
-}
+use crate::protocol::{ResolvedScope, TaskCacheInputs, TaskModuleClosure};
+use crate::scope::{deepest_project_for_path, path_is_inside};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(super) struct CacheInputIndex<'a> {
-    manifest: &'a TestingManifest,
-    projects_by_id: BTreeMap<&'a str, &'a Project>,
-    unified_project_deps: &'a BTreeMap<&'a str, BTreeSet<&'a str>>,
-    has_graph: bool,
-    nodes: &'a [ModuleNode],
-    node_by_path: HashMap<&'a str, usize>,
-    nodes_by_project: BTreeMap<&'a str, Vec<usize>>,
+    pub(super) manifest: &'a TestingManifest,
+    pub(super) projects_by_id: BTreeMap<&'a str, &'a Project>,
+    pub(super) tasks_by_id: BTreeMap<&'a str, &'a DeclaredTask>,
+    pub(super) project_edges: &'a ProjectEdges<'a>,
+    pub(super) has_graph: bool,
+    pub(super) nodes: &'a [ModuleNode],
+    pub(super) node_by_path: HashMap<&'a str, usize>,
+    pub(super) nodes_by_project: BTreeMap<&'a str, Vec<usize>>,
     owner_by_node: Vec<Option<&'a str>>,
-    blocking_uncertainties_by_path: BTreeSet<String>,
-    unindexed_blocking_projects: BTreeSet<&'a str>,
-    ambient_dts_files: Vec<String>,
+    pub(super) blocking_uncertainties_by_path: BTreeSet<String>,
+    /// The blocking paths of one test file on its own. Enforced read guarding does not lift any:
+    /// files sharing a process share an allowlist, so it cannot say which file read what.
+    pub(super) file_blocking_paths: BTreeSet<String>,
+    /// The blocking subset that also hides a module from a compiler.
+    pub(super) compiler_blocking_paths: BTreeSet<String>,
+    pub(super) unindexed_blocking_projects: BTreeSet<&'a str>,
+    pub(super) ambient_dts_files: Vec<String>,
 }
 
 impl<'a> CacheInputIndex<'a> {
@@ -43,7 +44,7 @@ impl<'a> CacheInputIndex<'a> {
         manifest: &'a TestingManifest,
         graph: Option<&DependencyGraph>,
         nodes: &'a [ModuleNode],
-        unified_project_deps: &'a BTreeMap<&'a str, BTreeSet<&'a str>>,
+        project_edges: &'a ProjectEdges<'a>,
         enforce_declared_reads: bool,
     ) -> Self {
         let projects_by_id: BTreeMap<&'a str, &'a Project> = manifest
@@ -72,14 +73,16 @@ impl<'a> CacheInputIndex<'a> {
             }
         }
         let mut blocking_uncertainties_by_path = BTreeSet::new();
+        let mut file_blocking_paths = BTreeSet::new();
+        let mut compiler_blocking_paths = BTreeSet::new();
         let mut unindexed_blocking_projects = BTreeSet::new();
         if let Some(graph) = graph {
             for uncertainty in graph.uncertainties() {
-                if !is_closure_breaking_uncertainty(
-                    &uncertainty,
-                    &manifest.workspace.dynamic_import_scopes,
-                    enforce_declared_reads,
-                ) {
+                let scopes = &manifest.workspace.dynamic_import_scopes;
+                if is_closure_breaking_uncertainty(&uncertainty, scopes, false) {
+                    file_blocking_paths.insert(uncertainty.path.clone());
+                }
+                if !is_closure_breaking_uncertainty(&uncertainty, scopes, enforce_declared_reads) {
                     continue;
                 }
                 if !node_by_path.contains_key(uncertainty.path.as_str())
@@ -88,19 +91,29 @@ impl<'a> CacheInputIndex<'a> {
                 {
                     unindexed_blocking_projects.insert(owner.id.as_str());
                 }
+                if blocks_compiler(&uncertainty, nodes, &node_by_path) {
+                    compiler_blocking_paths.insert(uncertainty.path.clone());
+                }
                 blocking_uncertainties_by_path.insert(uncertainty.path);
             }
         }
         Self {
             manifest,
             projects_by_id,
-            unified_project_deps,
+            tasks_by_id: manifest
+                .tasks
+                .iter()
+                .map(|task| (task.id.as_str(), task))
+                .collect(),
+            project_edges,
             has_graph: graph.is_some(),
             nodes,
             node_by_path,
             nodes_by_project,
             owner_by_node,
             blocking_uncertainties_by_path,
+            file_blocking_paths,
+            compiler_blocking_paths,
             unindexed_blocking_projects,
             ambient_dts_files,
         }
@@ -113,13 +126,7 @@ impl<'a> CacheInputIndex<'a> {
         evidence: &PlanEvidence<'_>,
         selected_files: &[String],
     ) -> TaskCacheInputs {
-        if task.impact.mode == ImpactMode::Always
-            || (scope.full_fallback && scope.kind != "all")
-            || evidence.full_fallback
-            || ((task.impact.mode == ImpactMode::Reachability || scope.kind == "all")
-                && !self.has_graph)
-            || !self.projects_by_id.contains_key(task.project.as_str())
-        {
+        if self.is_unbounded(task, scope, evidence) {
             return uncacheable_inputs();
         }
         let setup_files: &[String] = task
@@ -138,21 +145,60 @@ impl<'a> CacheInputIndex<'a> {
         else {
             return uncacheable_inputs();
         };
+        let module_closure = self.module_closure(task, &closure);
+        let Some(project_roots) = self.project_roots(task, &closure, |_| true) else {
+            return uncacheable_inputs();
+        };
+        self.bind_closure(task, setup_files, closure, project_roots, module_closure)
+    }
+
+    /// Whether nothing can bound what `task` depends on.
+    pub(super) fn is_unbounded(
+        &self,
+        task: &DeclaredTask,
+        scope: &ResolvedScope,
+        evidence: &PlanEvidence<'_>,
+    ) -> bool {
+        task.impact.mode == ImpactMode::Always
+            || (scope.full_fallback && scope.kind != "all")
+            || evidence.full_fallback
+            || ((task.impact.mode == ImpactMode::Reachability || scope.kind == "all")
+                && !self.has_graph)
+            || !self.projects_by_id.contains_key(task.project.as_str())
+    }
+
+    /// The roots of every project `closure` enters and of what those depend on. The owner's own
+    /// `fallbackDependencies` count only when `binds_owner_fallback` accepts them.
+    pub(super) fn project_roots(
+        &self,
+        task: &DeclaredTask,
+        closure: &ForwardClosure,
+        binds_owner_fallback: impl Fn(&str) -> bool,
+    ) -> Option<BTreeSet<String>> {
         let mut seed_projects = BTreeSet::from([task.project.as_str()]);
         for &node_idx in &closure.visited_nodes {
             if let Some(owner) = self.owner_by_node[node_idx] {
                 seed_projects.insert(owner);
             }
         }
-        let Some(project_roots) = expand_project_dependency_roots(
+        expand_project_dependency_roots(
             &self.projects_by_id,
-            self.unified_project_deps,
+            self.project_edges.unified,
             &seed_projects,
             task.project.as_str(),
             closure.using_full_project || !self.has_graph,
-        ) else {
-            return uncacheable_inputs();
-        };
+            binds_owner_fallback,
+        )
+    }
+
+    pub(super) fn bind_closure(
+        &self,
+        task: &DeclaredTask,
+        setup_files: &[String],
+        closure: ForwardClosure,
+        project_roots: BTreeSet<String>,
+        module_closure: Option<TaskModuleClosure>,
+    ) -> TaskCacheInputs {
         let mut impact_paths = self.collect_impact_paths(task, closure.dynamic_scope_paths);
         for dir in closure.file_read_dirs {
             if !project_roots.iter().any(|root| path_is_inside(&dir, root)) {
@@ -186,107 +232,8 @@ impl<'a> CacheInputIndex<'a> {
             project_roots: project_roots.into_iter().collect(),
             impact_paths: impact_paths.into_iter().collect(),
             extra_files: extra_files.into_iter().collect(),
+            module_closure,
         }
-    }
-
-    fn walk_forward_closure(
-        &self,
-        project_id: &str,
-        selected_files: &[String],
-        setup_files: &[String],
-    ) -> Option<ForwardClosure> {
-        if !self.has_graph {
-            return Some(ForwardClosure {
-                visited_nodes: BTreeSet::new(),
-                dynamic_scope_paths: BTreeSet::new(),
-                file_read_targets: BTreeSet::new(),
-                file_read_dirs: BTreeSet::new(),
-                using_full_project: true,
-            });
-        }
-        let (seeds, using_full_project) = collect_seed_modules(
-            &self.node_by_path,
-            &self.nodes_by_project,
-            project_id,
-            selected_files,
-            setup_files,
-        );
-        if using_full_project && self.unindexed_blocking_projects.contains(project_id) {
-            return None;
-        }
-        let mut visited_nodes = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        for idx in seeds {
-            if visited_nodes.insert(idx) {
-                queue.push_back(idx);
-            }
-        }
-        let mut dynamic_scope_paths = BTreeSet::new();
-        let mut file_read_targets = BTreeSet::new();
-        let mut file_read_dirs = BTreeSet::new();
-        while let Some(node_idx) = queue.pop_front() {
-            let node = &self.nodes[node_idx];
-            if let Some(dir) = node.path.strip_prefix(FS_DIR_PREFIX) {
-                if !dir.is_empty() {
-                    dynamic_scope_paths.insert(dir.to_owned());
-                }
-                continue;
-            }
-            if self.blocking_uncertainties_by_path.contains(&node.path) {
-                return None;
-            }
-            if let Some(prefixes) = self
-                .manifest
-                .workspace
-                .dynamic_import_scopes
-                .get(&node.path)
-            {
-                for prefix in prefixes {
-                    dynamic_scope_paths.insert(prefix.clone());
-                }
-                for (candidate_idx, candidate) in self.nodes.iter().enumerate() {
-                    if !visited_nodes.contains(&candidate_idx)
-                        && prefixes
-                            .iter()
-                            .any(|prefix| path_matches_impact(&candidate.path, prefix))
-                        && visited_nodes.insert(candidate_idx)
-                    {
-                        queue.push_back(candidate_idx);
-                    }
-                }
-            }
-            for imp in &node.imports {
-                let Some(target) = imp.resolved_path.as_deref() else {
-                    continue;
-                };
-                if is_ignored_path(target, &self.manifest.workspace.ignore_paths) {
-                    continue;
-                }
-                if imp.kind == ImportKind::FileRead {
-                    if let Some(dir) = target.strip_suffix('/') {
-                        file_read_dirs.insert(dir.to_owned());
-                    } else {
-                        file_read_targets.insert(target.to_owned());
-                    }
-                    continue;
-                }
-                if self.blocking_uncertainties_by_path.contains(target) {
-                    return None;
-                }
-                if let Some(&target_idx) = self.node_by_path.get(target)
-                    && visited_nodes.insert(target_idx)
-                {
-                    queue.push_back(target_idx);
-                }
-            }
-        }
-        Some(ForwardClosure {
-            visited_nodes,
-            dynamic_scope_paths,
-            file_read_targets,
-            file_read_dirs,
-            using_full_project,
-        })
     }
 
     fn collect_impact_paths(

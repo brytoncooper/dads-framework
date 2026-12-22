@@ -122,6 +122,26 @@ describe("testing manifest", () => {
     );
   });
 
+  it("round-trips an ignoreOutsideRoot opt-out and refuses a non-boolean", () => {
+    const manifestWith = (ignoreOutsideRoot: unknown): string =>
+      JSON.stringify({
+        schemaVersion: 1,
+        workspace: { fullFallback: { taskIds: [] }, ignoreOutsideRoot },
+        projects: [],
+        tasks: [],
+      });
+
+    const optedOut = parseTestingManifest(manifestWith(false), "manifest");
+    expect(optedOut.workspace.ignoreOutsideRoot).toBe(false);
+    expect(parseTestingManifest(serializeTestingManifest(optedOut), "manifest")).toEqual(optedOut);
+    expect(serializeTestingManifest(parseTestingManifest(manifestWith(true), "manifest"))).not.toContain(
+      "ignoreOutsideRoot",
+    );
+    expect(() => parseTestingManifest(manifestWith("no"), "manifest")).toThrow(
+      "manifest: workspace.ignoreOutsideRoot must be a boolean",
+    );
+  });
+
   it("round-trips execution.fileNarrowing cleanly", () => {
     const text = JSON.stringify({
       schemaVersion: 1,

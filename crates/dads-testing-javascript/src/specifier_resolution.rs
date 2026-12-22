@@ -1,6 +1,7 @@
 //! Turning a module specifier into a workspace-relative path. Everything outside the workspace,
 //! and everything that cannot be resolved, becomes an uncertainty located at the specifier itself.
 
+use crate::external_packages::AliasResolution;
 use crate::facts::{JsSpan, JsUncertainty};
 use crate::file_discovery::WorkspaceFileIndex;
 use crate::workspace::{is_javascript_path, workspace_relative_path};
@@ -39,6 +40,9 @@ pub(crate) fn resolve_static_specifier(
         });
         return None;
     }
+    if let Some(resolved) = resolve_file_dependency(ctx, specifier, AliasResolution::Pending) {
+        return Some(resolved);
+    }
     match ctx.resolver.resolve_file(ctx.absolute_path, specifier) {
         Ok(resolution) => canonical_workspace_path(ctx.workspace_root, resolution.path()),
         Err(error) if is_local_specifier(specifier) => {
@@ -61,6 +65,10 @@ pub(crate) fn resolve_static_specifier(
         }
         Err(_) if specifier.starts_with("node:") => None,
         Err(error) if is_bare_specifier(specifier) => {
+            if let Some(resolved) = resolve_file_dependency(ctx, specifier, AliasResolution::Failed)
+            {
+                return Some(resolved);
+            }
             if let Some(types_specifier) = at_types_specifier(specifier)
                 && let Ok(resolution) = ctx
                     .resolver
@@ -94,6 +102,23 @@ pub(crate) fn resolve_static_specifier(
             None
         }
     }
+}
+
+/// Resolves an import of a `"file:..."` dependency ahead of `node_modules`, where the same package
+/// may be absent, or a copy that hides the workspace source from the graph.
+fn resolve_file_dependency(
+    ctx: &ResolveContext<'_>,
+    specifier: &str,
+    alias_resolution: AliasResolution,
+) -> Option<ResolvedSpecifier> {
+    let entry = ctx
+        .workspace_index
+        .file_dependency_entry(ctx.path, specifier, alias_resolution)?;
+    let resolved = canonical_workspace_path(ctx.workspace_root, &entry)?;
+    let (ResolvedSpecifier::JavaScript(path) | ResolvedSpecifier::Asset(path)) = &resolved;
+    ctx.workspace_index
+        .observes_changes_to(path)
+        .then_some(resolved)
 }
 
 fn canonical_workspace_path(workspace_root: &Path, path: &Path) -> Option<ResolvedSpecifier> {

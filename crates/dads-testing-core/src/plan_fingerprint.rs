@@ -4,6 +4,8 @@
 //! file so `dad-test run --plan-file` fails closed whenever the workspace changes after planning
 //! while safely ignoring the `--plan-file` output file itself (even when redirected in-workspace).
 
+use crate::git::RepositoryPaths;
+use crate::manifest::WorkspaceSettings;
 use crate::scope::path_matches_impact;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -19,9 +21,23 @@ pub struct WorkspaceFingerprint {
     pub dirty: BTreeMap<String, String>,
 }
 
+/// The fingerprint a plan carries: only a plan whose target is the working tree can go stale.
+pub(crate) fn plan_workspace_fingerprint(
+    workspace_root: &Path,
+    settings: &WorkspaceSettings,
+    scope_kind: &str,
+) -> Option<WorkspaceFingerprint> {
+    matches!(
+        scope_kind,
+        "working-tree" | "base-to-working-tree" | "base-to-head"
+    )
+    .then(|| compute_workspace_fingerprint(workspace_root, settings))
+    .flatten()
+}
+
 pub(crate) fn compute_workspace_fingerprint(
     workspace_root: &Path,
-    ignore_paths: &[String],
+    settings: &WorkspaceSettings,
 ) -> Option<WorkspaceFingerprint> {
     let head_out = Command::new("git")
         .args(["rev-parse", "HEAD"])
@@ -45,6 +61,8 @@ pub(crate) fn compute_workspace_fingerprint(
         return None;
     }
 
+    // `git status --porcelain` always names paths from the repository root.
+    let repository = RepositoryPaths::resolve(workspace_root, settings.ignore_outside_root).ok()?;
     let mut dirty = BTreeMap::new();
     let mut records = status_out.stdout.split(|&b| b == 0).peekable();
     while let Some(raw) = records.next() {
@@ -59,14 +77,18 @@ pub(crate) fn compute_workspace_fingerprint(
             // In porcelain -z, rename/copy emits a second NUL-terminated original path.
             let _ = records.next();
         }
-        if ignore_paths
+        let Some(path) = repository.to_workspace_path(path_str) else {
+            continue;
+        };
+        if settings
+            .ignore_paths
             .iter()
-            .any(|pattern| path_matches_impact(path_str, pattern))
+            .any(|pattern| path_matches_impact(&path, pattern))
         {
             continue;
         }
-        let digest = file_state_digest(&workspace_root.join(path_str));
-        dirty.insert(path_str.to_owned(), format!("{xy}:{digest}"));
+        let digest = file_state_digest(&workspace_root.join(&path));
+        dirty.insert(path, format!("{xy}:{digest}"));
     }
 
     Some(WorkspaceFingerprint { head, dirty })

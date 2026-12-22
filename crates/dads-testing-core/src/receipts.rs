@@ -4,7 +4,8 @@
 //! it stays free of hashing and filesystem persistence crates; `dads-testing-store` provides the
 //! SHA-256 atomic file store under Git metadata.
 
-use crate::protocol::TaskOutput;
+use crate::manifest_slice::TaskManifestSlice;
+use crate::protocol::{ExplainedReceiptKey, TaskModuleClosure, TaskOutput};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -29,7 +30,16 @@ pub struct TaskReceiptRequest<'a> {
     pub project_roots: &'a [String],
     pub impact_paths: &'a [String],
     pub extra_files: &'a [String],
+    /// Files under `project_roots` that the module graph proves this invocation does not load. A
+    /// store must hash them anyway when a command or configuration file names one of them.
+    pub excluded_files: &'a [String],
     pub manifest: ManifestIdentity<'a>,
+    /// The part of the manifest that can affect this task. `None` binds the key to every byte of
+    /// `manifest`, and to whole tsconfig and lockfile bytes.
+    pub manifest_slice: Option<&'a TaskManifestSlice>,
+    /// What the proven module closure imports. `None` binds the key to whole tsconfig and
+    /// lockfile bytes.
+    pub module_closure: Option<&'a TaskModuleClosure>,
     pub workspace_root: &'a Path,
 }
 
@@ -46,6 +56,11 @@ pub trait TaskReceiptStore: Sync {
     /// Computes the exact content-addressed key for this task invocation, or `None` when inputs
     /// cannot be hashed safely (fail-closed: caller executes without caching).
     fn compute_key(&self, request: &TaskReceiptRequest<'_>) -> Option<String>;
+    /// Computes the same key as `compute_key` together with the breakdown it was hashed from. A
+    /// store that cannot explain its keys answers `None`.
+    fn explain_key(&self, _request: &TaskReceiptRequest<'_>) -> Option<ExplainedReceiptKey> {
+        None
+    }
     /// Looks up a previously verified passing receipt for `key`.
     fn lookup(&self, key: &str) -> Option<TaskReceiptEntry>;
     /// Atomically persists a verified passing receipt for `key`.

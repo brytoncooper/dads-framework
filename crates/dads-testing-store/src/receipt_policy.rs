@@ -1,4 +1,5 @@
-//! Root, ancestor, and project-root configuration & `.env*` files hashed into every task receipt.
+//! Root, ancestor, and project-root configuration, tsconfig, lockfile, and `.env*` files that bind
+//! into every task receipt.
 
 use dads_testing_core::collect_tsconfig_extends_chain;
 use std::collections::BTreeSet;
@@ -6,14 +7,12 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+const LOCKFILES: &[&str] = &[NPM_LOCKFILE, "pnpm-lock.yaml", "yarn.lock"];
+/// The one lockfile format a receipt key can bind to in part.
+pub(crate) const NPM_LOCKFILE: &str = "package-lock.json";
+
 const POLICY_FILES: &[&str] = &[
     "package.json",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "tsconfig.json",
-    "tsconfig.base.json",
-    "tsconfig.paths.json",
     ".oxlintrc.json",
     "eslint.config.mjs",
     "eslint.config.js",
@@ -97,10 +96,14 @@ const PROJECT_AND_ANCESTOR_CONFIGS: &[&str] = &[
 
 pub(crate) fn collect_policy_files(
     workspace_root: &Path,
-    out: &mut BTreeSet<String>,
+    configs: &mut BTreeSet<String>,
+    lockfiles: &mut BTreeSet<String>,
 ) -> Option<()> {
     for policy in POLICY_FILES {
-        check_optional_regular_file(workspace_root, policy, out)?;
+        check_optional_regular_file(workspace_root, policy, configs)?;
+    }
+    for lockfile in LOCKFILES {
+        check_optional_regular_file(workspace_root, lockfile, lockfiles)?;
     }
     Some(())
 }
@@ -118,7 +121,8 @@ pub(crate) fn collect_root_tsconfig_files(
 pub(crate) fn collect_project_and_ancestor_configs(
     workspace_root: &Path,
     project_roots: &[String],
-    out: &mut BTreeSet<String>,
+    configs: &mut BTreeSet<String>,
+    tsconfigs: &mut BTreeSet<String>,
 ) -> Option<()> {
     let mut dirs = BTreeSet::new();
     for raw_root in project_roots {
@@ -151,9 +155,9 @@ pub(crate) fn collect_project_and_ancestor_configs(
         }
         for name in PROJECT_AND_ANCESTOR_CONFIGS {
             let rel = format!("{dir_rel}/{name}");
-            check_optional_regular_file(workspace_root, &rel, out)?;
+            check_optional_regular_file(workspace_root, &rel, configs)?;
         }
-        collect_tsconfig_files_in_dir(&dir_path, &dir_rel, out)?;
+        collect_tsconfig_files_in_dir(&dir_path, &dir_rel, tsconfigs)?;
     }
     Some(())
 }

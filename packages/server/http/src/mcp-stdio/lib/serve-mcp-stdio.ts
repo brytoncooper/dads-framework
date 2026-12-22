@@ -28,8 +28,8 @@ const DEFAULT_MAX_REQUEST_BYTES = 1_048_576;
 
 export type McpStdioOptions = McpMethodsOptions &
   Readonly<{
-    /** The person every call runs as. Each request gets its own request id. */
-    caller: Omit<McpCaller, "requestId">;
+    /** The person every call runs as. Each request gets its own request id and the session's effective scopes. */
+    caller: Omit<McpCaller, "requestId" | "scopes">;
     /** The scopes this process grants. Defaults to every tool set's, since no token narrows them. */
     scopes?: readonly string[];
     /** The longest message accepted, in bytes. Default 1 MiB. */
@@ -98,7 +98,7 @@ async function answerRequest(
 ): Promise<JsonRpcAnswer> {
   const requestId = randomUUID();
   try {
-    const outcome = await methods.answer(request, { caller: { ...options.caller, requestId }, scopes });
+    const outcome = await methods.answer(request, { caller: { ...options.caller, requestId, scopes }, scopes });
     return outcome.answer;
   } catch (error) {
     options.onFailure?.({ tool: undefined, requestId, error });

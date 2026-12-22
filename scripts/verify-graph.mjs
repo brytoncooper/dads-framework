@@ -20,7 +20,6 @@ import process from "node:process";
 import { URL, fileURLToPath } from "node:url";
 
 const NODE = process.execPath;
-const TSC = "node_modules/typescript-native/bin/tsc";
 const PRETTIER = "node_modules/prettier/bin/prettier.cjs";
 const ESLINT = "node_modules/eslint/bin/eslint.js";
 
@@ -68,7 +67,7 @@ export const VERIFY_STEPS = Object.freeze(
     {
       id: "build",
       command: NODE,
-      args: [TSC, "-b", "--pretty", "false"],
+      args: ["scripts/build/build-workspace.mjs"],
       needs: [],
       weight: "all",
     },

@@ -26,3 +26,9 @@ The `compose-refs` and `use-callback-ref` ports in `src/data-table/`.
 The `use-debounced-callback` port in `src/data-table/hooks/`.
 
 [Source repository](https://github.com/mantinedev/mantine) · [Upstream MIT notice](https://github.com/mantinedev/mantine/blob/2bdbb6cbaaec40b82618de84711afa6f6a86c8e7/LICENSE) · [Notice included in this package](./third-party-licenses/mantine.txt)
+
+## PDF.js (`pdfjs-dist`)
+
+The compiled ES-module worker redistributed in `dist/overlays/components/attachment-viewer/pdf/pdf.worker.min.mjs`.
+
+[Source repository](https://github.com/mozilla/pdf.js) · [Upstream Apache-2.0 notice](https://github.com/mozilla/pdf.js/blob/master/LICENSE) · [Notice included in this package](./third-party-licenses/pdfjs-dist.txt)

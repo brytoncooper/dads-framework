@@ -51,7 +51,10 @@ export function DataTableColumnsMenu<TData>({ table }: { readonly table: Table<T
           <Settings aria-hidden="true" />
           {t("dataTable.action.settings")}
           {hiddenCount > 0 ? (
-            <span data-slot="data-table-columns-hidden-count" className="before:mr-1 before:content-['·']">
+            <span data-slot="data-table-columns-hidden-count">
+              <span aria-hidden="true" className="mr-1.5">
+                ·
+              </span>
               {t("dataTable.columns.hiddenCount", {}, hiddenCount)}
             </span>
           ) : null}

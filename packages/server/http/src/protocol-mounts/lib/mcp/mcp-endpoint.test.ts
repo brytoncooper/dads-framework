@@ -426,7 +426,9 @@ describe("MCP endpoint: tools/call", () => {
     expect(await toolResultOf(response)).toEqual({
       content: [{ type: "text", text: "hihi" }],
     });
-    expect(callers).toEqual([{ subject: { type: "user", id: "user-1" }, requestId: "req-1" }]);
+    expect(callers).toEqual([
+      { subject: { type: "user", id: "user-1" }, requestId: "req-1", scopes: ["templates:read", "templates:write"] },
+    ]);
   });
 
   it("turns invalid arguments into a readable tool error, not a protocol error", async () => {

@@ -25,8 +25,9 @@ HEAD is forwarded.
 
 ## Who may use the MCP endpoint
 
-`resolveBearer` may report two facts about the token beyond its user and
-scopes. Tools read both on their caller.
+`resolveBearer` reports the bearer's user and `scopes` (also forwarded on
+`caller.scopes` to both `isToolSetOn` and tool handlers), and may report
+optional client and audience details. Tools read all of them on their caller.
 
 - `clientRedirectUris` lists the redirect URIs the OAuth client registered.
   Pass `clientRedirectUris` to `createMcpEndpoint` to serve only clients whose

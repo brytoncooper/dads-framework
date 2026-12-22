@@ -1,7 +1,8 @@
-import type { Workbook, CellValue, Row, Worksheet } from "exceljs";
+import type { Workbook, Row, Worksheet } from "exceljs";
 
+import { readCellText } from "./cell-text.js";
 import { createWorkbook } from "./create-workbook.js";
-import { WORKBOOK_METADATA_SHEET_NAME } from "./workbook-spec.js";
+import { metadataSheetNamesToRead, readWorkbookMetadata, type WorkbookReadOptions } from "./workbook-metadata-sheet.js";
 
 /** One data row of an uploaded sheet, keyed by header-row text. */
 export type ParsedSheetRow = {
@@ -41,17 +42,20 @@ export type ParsedWorkbookContents = {
 
 /**
  * Load a workbook once and return its hidden metadata plus the named
- * visible sheets that exist.
+ * visible sheets that exist. Metadata is `null` when no metadata sheet the
+ * options name is in the workbook.
  */
 export async function parseWorkbookContents(
   data: ArrayBuffer,
   sheetNames: readonly string[],
+  options: WorkbookReadOptions = {},
 ): Promise<ParsedWorkbookContents> {
+  const metadataSheetNames = metadataSheetNamesToRead(options);
   const workbook = await createWorkbook();
   await workbook.xlsx.load(data);
 
   return {
-    metadata: readWorkbookMetadata(workbook),
+    metadata: readWorkbookMetadata(workbook, metadataSheetNames),
     sheets: existingSheets(workbook, sheetNames),
   };
 }
@@ -75,23 +79,6 @@ function existingSheets(workbook: Workbook, sheetNames: readonly string[]): Pars
     if (sheet === undefined) return [];
     return [{ sheetName, rows: readSheetRows(sheet) }];
   });
-}
-
-function readWorkbookMetadata(workbook: Workbook): Readonly<Record<string, string>> | null {
-  const sheet = workbook.getWorksheet(WORKBOOK_METADATA_SHEET_NAME);
-  if (sheet === undefined) return null;
-
-  const metadata: Record<string, string> = {};
-  sheet.eachRow((row) => {
-    const key = readCellText(row.getCell(1).value);
-    const metadataValue = readCellText(row.getCell(2).value);
-    if (key === "") return;
-    if (metadata[key] !== undefined) {
-      throw new Error(`The workbook metadata names "${key}" twice.`);
-    }
-    metadata[key] = metadataValue;
-  });
-  return metadata;
 }
 
 function readSheetRows(sheet: Worksheet): ParsedSheetRow[] {
@@ -128,43 +115,4 @@ function readRowCells(row: Row, headerByColumnNumber: ReadonlyMap<number, string
     if (text !== "") cells[header] = text;
   }
   return cells;
-}
-
-function readCellText(value: CellValue): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value.trim();
-  if (typeof value === "number") return numberToDecimalString(value);
-  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
-  if (value instanceof Date) return dateToIsoText(value);
-  return readStructuredCellText(value);
-}
-
-function readStructuredCellText(
-  value: Exclude<CellValue, string | number | boolean | Date | null | undefined>,
-): string {
-  if ("richText" in value) {
-    return value.richText
-      .map((run) => run.text)
-      .join("")
-      .trim();
-  }
-  if ("error" in value) return value.error;
-  if ("hyperlink" in value) return value.text.trim();
-  // Formula and shared-formula cells: use the cached result.
-  return readCellText(value.result);
-}
-
-/** Decimal text, never exponent notation, for any finite number Excel holds. */
-function numberToDecimalString(value: number): string {
-  const text = String(value);
-  if (!text.includes("e") && !text.includes("E")) return text;
-  if (Number.isInteger(value)) return BigInt(value).toString();
-  return value.toFixed(20).replace(/0+$/, "").replace(/\.$/, "");
-}
-
-/** Midnight-UTC dates read as date-only text; anything else keeps its time. */
-function dateToIsoText(value: Date): string {
-  if (Number.isNaN(value.getTime())) return "";
-  const iso = value.toISOString();
-  return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso;
 }

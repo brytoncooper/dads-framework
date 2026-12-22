@@ -12,7 +12,7 @@ type AppliedFilterChipsProps = {
    * groups share one URL update pass this; without it each group is cleared
    * through its own `onSelectedChange`.
    */
-  readonly onClearAll?: () => void;
+  readonly onClearAll?: (() => void) | undefined;
   readonly className?: string;
 };
 

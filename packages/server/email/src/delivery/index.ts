@@ -53,6 +53,11 @@ export {
   type OutboundEmailLogPage,
   type OutboundEmailLogQuery,
 } from "./lib/database/drizzle-outbound-email-log.js";
+export {
+  outboundEmailColumnFilters,
+  type OutboundEmailColumnFilter,
+  type OutboundEmailFilterClause,
+} from "./lib/database/outbound-email-column-filters.js";
 export { MAX_DELIVERY_ATTEMPTS, nextAttemptAt } from "./lib/logic/next-attempt-at.js";
 export {
   MAX_DELIVERY_ERROR_SUMMARY_LENGTH,

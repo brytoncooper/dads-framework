@@ -15,7 +15,7 @@
  */
 
 import { DiagnosticsReporter, severityOf, type FaultEvent } from "./diagnostics-reporter.js";
-import { describeException } from "./logic/describe-exception.js";
+import { describeException, type DescribedException } from "./logic/describe-exception.js";
 
 /** The narrow logger this needs; the kit never holds a whole pino instance. */
 export type DiagnosticsLog = {
@@ -39,6 +39,7 @@ export class LogDiagnosticsReporter extends DiagnosticsReporter {
           fingerprint: event.fingerprint ?? described.fingerprint,
           message: described.message,
           stack: described.stack,
+          ...originOf(described),
           ...(event.requestId === undefined ? {} : { requestId: event.requestId }),
           ...(event.routeId === undefined ? {} : { routeId: event.routeId }),
           ...(event.jobName === undefined ? {} : { jobName: event.jobName }),
@@ -62,4 +63,12 @@ export class LogDiagnosticsReporter extends DiagnosticsReporter {
   override close(): Promise<void> {
     return Promise.resolve();
   }
+}
+
+/** What the fault came from, where the error says: the Postgres condition and the causes. */
+function originOf({ postgres, causes }: DescribedException): Partial<Pick<DescribedException, "postgres" | "causes">> {
+  return {
+    ...(postgres === undefined ? {} : { postgres }),
+    ...(causes.length === 0 ? {} : { causes }),
+  };
 }

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import type { ResolveMcpBearer } from "../../../index.js";
+import type { McpCaller, ResolveMcpBearer } from "../../../index.js";
 import { REQUEST_ID_HEADER } from "@dads-framework/core/contract";
 
-import { classifyMessage, JSON_RPC_ERROR, type JsonRpcAnswer, jsonRpcError, type JsonRpcRequest } from "./json-rpc.js";
+import { JSON_RPC_ERROR, type JsonRpcAnswer, jsonRpcError, type JsonRpcRequest, receiveMessage } from "./json-rpc.js";
 import { createMcpMethods, type McpMethodsOptions, SUPPORTED_PROTOCOL_VERSIONS } from "./mcp-methods.js";
 
 /**
@@ -29,11 +29,22 @@ export type McpEndpointOptions = McpMethodsOptions &
      * server-side client and passes; one with any other origin is refused.
      */
     allowedOrigins: readonly string[];
+    /**
+     * The OAuth redirect URIs a calling client may be registered with. Set, a
+     * token is served only when its grant reports `clientRedirectUris`, at
+     * least one, and every one of them is listed here, compared exactly as
+     * OAuth compares them; any other client gets 403. Absent: every client the
+     * bearer resolver accepts. Registering a client stays the authorization
+     * server's job; pass it the same list.
+     */
+    clientRedirectUris?: readonly string[];
     /** The request body's ceiling; the mount's own body limit should match it. */
     maxRequestBytes: number;
     /** The request's correlation id. Defaults to `x-request-id`, else a new one. */
     requestIdOf?: (request: Request) => string;
   }>;
+
+type McpBearerGrant = NonNullable<Awaited<ReturnType<ResolveMcpBearer>>>;
 
 export type McpEndpoint = (request: Request) => Promise<Response>;
 
@@ -43,6 +54,8 @@ const ASSUMED_PROTOCOL_VERSION = "2025-03-26";
 export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   const methods = createMcpMethods(options);
   const allowedOrigins = new Set(options.allowedOrigins.map(normalizeOrigin));
+  const allowedRedirectUris =
+    options.clientRedirectUris === undefined ? undefined : new Set(options.clientRedirectUris);
   const scopes = [...new Set(options.toolSets.map((toolSet) => toolSet.scope))].join(" ");
   const challenge = (parameters: Readonly<Record<string, string>>): string =>
     bearerChallenge({
@@ -60,6 +73,9 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     const authorization = request.headers.get("authorization") ?? undefined;
     const grant = authorization === undefined ? null : await options.resolveBearer(authorization);
     if (grant === null) return unauthorized(authorization);
+    if (!isClientAllowed(grant.clientRedirectUris, allowedRedirectUris)) {
+      return failure(403, JSON_RPC_ERROR.invalidRequest, "This OAuth client is not allowed to use this server");
+    }
 
     const headerRefusal = refuseHeaders(request);
     if (headerRefusal !== null) return headerRefusal;
@@ -68,12 +84,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     if (read.kind === "respond") return read.response;
 
     const outcome = await methods.answer(read.request, {
-      caller: {
-        subject: { type: "user", id: grant.userId },
-        requestId: requestIdOf(request),
-        ...(grant.clientId === undefined ? {} : { clientId: grant.clientId }),
-        ...(grant.clientName === undefined ? {} : { clientName: grant.clientName }),
-      },
+      caller: callerOf(grant, requestIdOf(request)),
       scopes: grant.scopes,
     });
     if (outcome.kind === "insufficient-scope") {
@@ -116,6 +127,24 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       return failure(500, JSON_RPC_ERROR.internalError, "The MCP endpoint failed unexpectedly");
     }
   };
+}
+
+/** The person and client the grant names; what it leaves out stays absent. */
+function callerOf(grant: McpBearerGrant, requestId: string): McpCaller {
+  return {
+    subject: { type: "user", id: grant.userId },
+    requestId,
+    ...(grant.clientId === undefined ? {} : { clientId: grant.clientId }),
+    ...(grant.clientName === undefined ? {} : { clientName: grant.clientName }),
+    ...(grant.clientRedirectUris === undefined ? {} : { clientRedirectUris: grant.clientRedirectUris }),
+    ...(grant.audiences === undefined ? {} : { audiences: grant.audiences }),
+  };
+}
+
+/** Fails closed: under an allowlist, a client that reports no redirect URI has shown nothing to allow. */
+function isClientAllowed(registered: readonly string[] | undefined, allowed: ReadonlySet<string> | undefined): boolean {
+  if (allowed === undefined) return true;
+  return registered !== undefined && registered.length > 0 && registered.every((uri) => allowed.has(uri));
 }
 
 /** The walls before the bearer: origin (the DNS-rebinding guard), then method. */
@@ -163,37 +192,15 @@ async function readJsonRpcRequest(request: Request, maxRequestBytes: number): Pr
       failure(413, JSON_RPC_ERROR.invalidRequest, `The message is over this server's ${maxRequestBytes}-byte limit`),
     );
   }
-  const message = parseJson(body);
-  if (message === PARSE_FAILED) {
-    return respond(failure(400, JSON_RPC_ERROR.parseError, "The body is not JSON"));
-  }
-  if (Array.isArray(message)) {
-    return respond(
-      failure(400, JSON_RPC_ERROR.invalidRequest, "JSON-RPC batches are not supported; send one message per request"),
-    );
-  }
-
-  const inbound = classifyMessage(message);
-  if (inbound.kind === "invalid") {
-    return respond(
-      failure(400, JSON_RPC_ERROR.invalidRequest, "The body is not a JSON-RPC 2.0 request, notification, or response"),
-    );
-  }
-  if (inbound.kind !== "request") {
-    // `notifications/initialized` and friends: accepted, nothing owed.
-    return respond(new Response(null, { status: 202 }));
-  }
-  return { kind: "request", request: inbound.request };
-}
-
-const PARSE_FAILED = Symbol("parse-failed");
-
-function parseJson(body: string): unknown {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    return parsed;
-  } catch {
-    return PARSE_FAILED;
+  const received = receiveMessage(body);
+  switch (received.kind) {
+    case "refused":
+      return respond(failure(400, received.code, received.message));
+    case "nothing-owed":
+      // `notifications/initialized` and friends: accepted.
+      return respond(new Response(null, { status: 202 }));
+    case "request":
+      return received;
   }
 }
 

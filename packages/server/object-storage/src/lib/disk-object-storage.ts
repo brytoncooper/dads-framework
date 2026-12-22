@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import {
@@ -11,13 +11,16 @@ import {
   fsyncFolderIfPresent,
   headOfFile,
   listFilesUnder,
+  OBJECTS_FOLDER,
   readIfPresent,
   readPrefixIfPresent,
   readSidecar,
   readVolumeSpace,
+  renameSidecarThenBody,
   sha256Hex,
   type SettledFile,
   type Sidecar,
+  SIDECAR_SUFFIX,
   TEMP_MARKER,
   writeTemp,
 } from "./disk-files.js";
@@ -31,6 +34,7 @@ import {
   type SignedPartUploadQuery,
 } from "./disk-part-links.js";
 import { DiskReadinessProbe } from "./disk-readiness-probe.js";
+import { KeyQueue } from "./key-queue.js";
 import { ObjectStorage, type SignedUpload, type SignedUploadRequest, type StoredObject } from "../core.js";
 
 export { type DiskSpace, foldersToSync, loadOrCreateDiskSigningKey } from "./disk-files.js";
@@ -62,6 +66,11 @@ export type DiskObjectStorageOptions = {
   readonly clock: () => Date;
   /** Defaults to `fs.statfs` on the root. */
   readonly freeSpace?: DiskFreeSpace;
+  /**
+   * Bytes that must stay free on the volume after a write. Defaults to the
+   * larger of 2 GiB or 5% of the volume.
+   */
+  readonly minFreeBytes?: number;
   readonly log: DiskObjectStorageLog;
 };
 
@@ -105,8 +114,6 @@ export class SiteDiskLow extends Error {
   }
 }
 
-const OBJECTS_FOLDER = "objects";
-const SIDECAR_SUFFIX = ".meta.json";
 const FLOOR_MIN_BYTES = 2 * 1024 ** 3;
 const FLOOR_SHARE_OF_VOLUME = 0.05;
 const HEX_SHA256 = /^[0-9a-f]{64}$/;
@@ -124,8 +131,8 @@ export class DiskObjectStorage extends ObjectStorage {
   private readonly objectsDirectory: string;
   private readonly freeSpace: DiskFreeSpace;
   private signingKey: Promise<Uint8Array> | null = null;
-  /** The latest put or delete per key; the next one (and any get) waits for it. */
-  private readonly putsInFlight = new Map<string, Promise<void>>();
+  /** Puts and deletes per key; a get waits for them too. */
+  private readonly changes = new KeyQueue();
   private lastWriteProbe: {
     readonly at: number;
     readonly outcome: Promise<void>;
@@ -134,6 +141,10 @@ export class DiskObjectStorage extends ObjectStorage {
 
   constructor(private readonly options: DiskObjectStorageOptions) {
     super();
+    const { minFreeBytes } = options;
+    if (minFreeBytes !== undefined && !(Number.isSafeInteger(minFreeBytes) && minFreeBytes >= 0)) {
+      throw new RangeError("minFreeBytes must be a non-negative whole number of bytes");
+    }
     this.objectsDirectory = join(options.rootDirectory, OBJECTS_FOLDER);
     this.freeSpace = options.freeSpace ?? readVolumeSpace;
     this.readinessProbe = new DiskReadinessProbe(options);
@@ -145,19 +156,7 @@ export class DiskObjectStorage extends ObjectStorage {
    * leave body A under sidecar B, which reads as corrupt.
    */
   put(key: string, body: Uint8Array | string, contentType: string): Promise<void> {
-    return this.queueForKey(key, () => this.writeObject(key, body, contentType));
-  }
-
-  /** Runs `change` after every put or delete already queued for the key. */
-  private queueForKey(key: string, change: () => Promise<void>): Promise<void> {
-    const previous = this.putsInFlight.get(key) ?? Promise.resolve();
-    const next = previous.then(change, change);
-    this.putsInFlight.set(key, next);
-    const forget = () => {
-      if (this.putsInFlight.get(key) === next) this.putsInFlight.delete(key);
-    };
-    next.then(forget, forget);
-    return next;
+    return this.changes.run(key, () => this.writeObject(key, body, contentType));
   }
 
   private async writeObject(key: string, body: Uint8Array | string, contentType: string): Promise<void> {
@@ -175,10 +174,7 @@ export class DiskObjectStorage extends ObjectStorage {
         new TextEncoder().encode(JSON.stringify(sidecar)),
         temps,
       );
-      // The sidecar first: a cut between the two renames leaves the old
-      // body under the new sidecar, which `get` answers as missing.
-      await rename(sidecarTemp, path + SIDECAR_SUFFIX);
-      await rename(bodyTemp, path);
+      await renameSidecarThenBody({ temp: sidecarTemp, path: path + SIDECAR_SUFFIX }, { temp: bodyTemp, path });
     } finally {
       await Promise.all(temps.map((temp) => rm(temp, { force: true })));
     }
@@ -228,7 +224,7 @@ export class DiskObjectStorage extends ObjectStorage {
   /** The key's file path and sidecar once the key's puts finished, so never a half-renamed pair. */
   private async settledSidecar(key: string): Promise<SettledFile | null> {
     const path = this.pathOf(key);
-    await this.putsInFlight.get(key)?.catch(() => undefined);
+    await this.changes.settled(key);
     const sidecar = await readSidecar(path + SIDECAR_SUFFIX);
     return sidecar === null ? null : { path, sidecar };
   }
@@ -265,7 +261,7 @@ export class DiskObjectStorage extends ObjectStorage {
    * file back; the folder is fsynced so the delete survives a power cut.
    */
   delete(key: string): Promise<void> {
-    return this.queueForKey(key, () => this.removeObject(key));
+    return this.changes.run(key, () => this.removeObject(key));
   }
 
   private async removeObject(key: string): Promise<void> {
@@ -404,7 +400,8 @@ export class DiskObjectStorage extends ObjectStorage {
   private async refuseBelowFloor(incomingBytes: number): Promise<void> {
     await mkdir(this.options.rootDirectory, { recursive: true });
     const space = await this.freeSpace(this.options.rootDirectory);
-    const floorBytes = Math.max(FLOOR_MIN_BYTES, Math.ceil(space.totalBytes * FLOOR_SHARE_OF_VOLUME));
+    const floorBytes =
+      this.options.minFreeBytes ?? Math.max(FLOOR_MIN_BYTES, Math.ceil(space.totalBytes * FLOOR_SHARE_OF_VOLUME));
     if (space.freeBytes - incomingBytes >= floorBytes) return;
     this.options.log.warn(
       { event: "site.files.disk_low", freeBytes: space.freeBytes, floorBytes },

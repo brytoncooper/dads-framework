@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { TEMP_MARKER } from "./disk-files.js";
 import { NODE_SWEEP_FILE_SYSTEM, removeStaleTempFiles, type SweepFileSystem } from "./stale-temp-files.js";
 
-/** A temp file older than this cannot belong to a write still running. */
+/** A temp or metadata file older than this cannot belong to a write still running. */
 const STALE_TEMP_FILE_AGE_MS = 10 * 60_000;
 
 type ReadinessProbeOptions = {
@@ -22,8 +22,8 @@ type ReadinessProbeOptions = {
  * The disk driver's write probe: writes, fsyncs and removes a file beside
  * `objects/`, so a full or read-only volume fails readiness. The first probe
  * in a process (boot) also removes the temp files a crash or power cut left
- * between a temp write and its rename, so they never slowly use the disk
- * under the floor.
+ * between a temp write and its rename, and the metadata files left without
+ * their object, so they never slowly use the disk under the floor.
  */
 export class DiskReadinessProbe {
   private staleTempFilesSwept = false;
@@ -63,6 +63,12 @@ export class DiskReadinessProbe {
         "removed temp files a crash left behind",
       );
     }
+    if (sweep.orphansRemoved > 0) {
+      this.options.log.warn(
+        { event: "site.files.orphans_swept", removed: sweep.orphansRemoved },
+        "removed metadata files left without their object",
+      );
+    }
     if (sweep.failed > 0) {
       this.options.log.warn(
         {
@@ -70,7 +76,7 @@ export class DiskReadinessProbe {
           failed: sweep.failed,
           sample: sweep.failedSample,
         },
-        "could not remove some temp files a crash left behind",
+        "could not remove some files a crash left behind",
       );
     }
   }

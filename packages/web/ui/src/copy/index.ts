@@ -43,6 +43,7 @@ export {
   formatList,
   formatNumber,
   formatRelativeTime,
+  formatTimeZoneAbbreviation,
   formatTimeZoneName,
   humanTextIncludes,
   resolveReaderTimeZone,

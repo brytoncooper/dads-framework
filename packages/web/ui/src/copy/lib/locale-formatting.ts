@@ -55,6 +55,24 @@ export function formatTimeZoneName(timeZone: string, locale: string, at: Date | 
   return /^(?:GMT|UTC)(?:[+\-−]|$)/.test(name) ? null : name;
 }
 
+/**
+ * A time zone's short US-style abbreviation for one instant, such as "PST" or
+ * "PDT" for America/Los_Angeles. Fixed to en-US wording so every reader sees
+ * the same letters; a zone with no common abbreviation gives its GMT offset
+ * ("GMT+1"). `null` when the zone is unknown here.
+ */
+export function formatTimeZoneAbbreviation(timeZone: string, at: Date | number | string): string | null {
+  try {
+    return (
+      new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" })
+        .formatToParts(new Date(at))
+        .find((part) => part.type === "timeZoneName")?.value ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
 /** Format a presentation number without an implicit locale. */
 export function formatNumber(value: number | bigint, locale: string, options: Intl.NumberFormatOptions = {}): string {
   return new Intl.NumberFormat(locale, options).format(value);

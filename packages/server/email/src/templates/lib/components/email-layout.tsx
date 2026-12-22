@@ -2,32 +2,35 @@ import { Body, Container, Head, Html, Img, Preview, Section } from "@react-email
 import React from "react";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 
-import { emailTheme } from "../email-theme.js";
+import { useEmailTheme } from "../email-theme-context.js";
+import type { EmailTheme } from "../email-theme.js";
 
 import type { EmailBranding } from "../email-branding.js";
 
 /** The frame shared by every template, with optional application branding. */
-const { color, font, fontSize, lineHeight, space } = emailTheme;
+function bodyStyle({ color, font, fontSize, lineHeight, space }: EmailTheme): CSSProperties {
+  return {
+    margin: 0,
+    padding: `${space.xl} ${space.sm}`,
+    backgroundColor: color.background,
+    color: color.foreground,
+    fontFamily: font.sans,
+    fontSize: fontSize.body,
+    lineHeight: lineHeight.body,
+  };
+}
 
-const bodyStyle: CSSProperties = {
-  margin: 0,
-  padding: `${space.xl} ${space.sm}`,
-  backgroundColor: color.background,
-  color: color.foreground,
-  fontFamily: font.sans,
-  fontSize: fontSize.body,
-  lineHeight: lineHeight.body,
-};
-
-const cardStyle: CSSProperties = {
-  maxWidth: `${emailTheme.cardWidth}px`,
-  margin: "0 auto",
-  padding: `40px 36px ${space.xl} 36px`,
-  backgroundColor: color.card,
-  border: `1px solid ${color.border}`,
-  borderRadius: emailTheme.radius.card,
-  textAlign: "center",
-};
+function cardStyle({ cardWidth, color, radius, space }: EmailTheme): CSSProperties {
+  return {
+    maxWidth: `${cardWidth}px`,
+    margin: "0 auto",
+    padding: `40px 36px ${space.xl} 36px`,
+    backgroundColor: color.card,
+    border: `1px solid ${color.border}`,
+    borderRadius: radius.card,
+    textAlign: "center",
+  };
+}
 
 const headerLogoStyle: CSSProperties = {
   display: "block",
@@ -55,7 +58,11 @@ export type EmailLayoutProps = {
   readonly children: ReactNode;
 };
 
+/** A replacement for `EmailLayout`: it must write the whole `<Html>` document. */
+export type EmailLayoutComponent = (props: EmailLayoutProps) => ReactElement;
+
 export function EmailLayout({ subject, preview, branding, children }: EmailLayoutProps): ReactElement {
+  const theme = useEmailTheme();
   const headerLogo = branding?.headerLogo;
   const footerLogo = branding?.footerLogo;
   return (
@@ -64,8 +71,8 @@ export function EmailLayout({ subject, preview, branding, children }: EmailLayou
         <title>{subject}</title>
       </Head>
       {preview === undefined ? null : <Preview>{preview}</Preview>}
-      <Body style={bodyStyle}>
-        <Container style={cardStyle}>
+      <Body style={bodyStyle(theme)}>
+        <Container style={cardStyle(theme)}>
           {headerLogo === undefined ? null : <Img {...headerLogo} style={headerLogoStyle} />}
           {children}
           {footerLogo === undefined ? null : (

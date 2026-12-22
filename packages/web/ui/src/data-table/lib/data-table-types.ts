@@ -8,6 +8,15 @@ import type { FilterItemSchema } from "./parsers.js";
 
 export type {} from "./table-metadata.js";
 
+/**
+ * A multi-select column's opt-in "has none" choice, such as "Unassigned" or
+ * "No Area". Set it as `meta.emptyChoice` only on columns whose rows can
+ * really have no value; the label is what the popover and chip say.
+ */
+export type EmptyChoice = {
+  readonly label: string;
+};
+
 /** One selectable value for a `select` / `multiSelect` filter. */
 export type Option = {
   label: string;

@@ -116,14 +116,18 @@ export function DataTableDateFilter<TData>({ column, title, multiple }: DataTabl
     (range: DateRange) => {
       if (!range.from && !range.to) return "";
       if (range.from && range.to) {
-        return t("dataTable.filter.dateRange", {
-          from: formatDate(range.from, formatting, {
-            timeZone: DATE_FILTER_TIME_ZONE,
-          }),
-          to: formatDate(range.to, formatting, {
-            timeZone: DATE_FILTER_TIME_ZONE,
-          }),
+        const fromText = formatDate(range.from, formatting, {
+          timeZone: DATE_FILTER_TIME_ZONE,
         });
+        const toText = formatDate(range.to, formatting, {
+          timeZone: DATE_FILTER_TIME_ZONE,
+        });
+        return fromText === toText
+          ? fromText
+          : t("dataTable.filter.dateRange", {
+              from: fromText,
+              to: toText,
+            });
       }
       return formatDate(range.from ?? range.to, formatting, {
         timeZone: DATE_FILTER_TIME_ZONE,

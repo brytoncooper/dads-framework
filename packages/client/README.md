@@ -40,6 +40,33 @@ re-points the result at its class. Every "expected refusal or real fault?"
 decision in the app is an `instanceof` check on them, so losing the class turns
 a 409 into a reported fault. Proven by `src/lib/api-error.test.ts`.
 
+## Sending a prepared request
+
+`sendApiRequest(dispatch)` is the request path beneath every verb above. Use it
+when you need the `Response` itself, such as to read a header or a stream. It
+returns only accepted responses. A refusal throws `ApiError` (a 401 throws
+`UnauthorizedError` and announces it), a request with no response throws
+`NetworkError`, and an abort is passed through unchanged.
+
+An `ApiRequestDispatch` holds `path`, `method`, `body`, `search`, and `signal`,
+with optional `headers` and `accept`. The `path` is used as given, so include the
+`/api` prefix. Unlike the verbs, it does not validate `body` or `search`, so pass
+values your contract schema has already parsed.
+
+## Failed creates
+
+`classifyCreateMutationFailure(error)` returns a `CreateSaveFailureKind` that
+says whether a retry must reuse the create's idempotency key.
+
+| Kind              | Failure                                          | Idempotency key                  |
+| ----------------- | ------------------------------------------------ | -------------------------------- |
+| `rejected_4xx`    | Any 4xx except 408 and 429                       | Use a fresh one once edited      |
+| `still_finishing` | 503 with error code `SITE_WRITE_PENDING`         | Keep it; the write is in flight  |
+| `retryable`       | Everything else, including network and 5xx cases | Keep it; the outcome may be open |
+
+The function only classifies. Your application creates the key, sends it, and
+decides when to retry.
+
 ## Stale saves
 
 Use `saveWithRefresh({ save, refresh })` to refresh the authorized record after an HTTP 409 with `ROW_VERSION_CONFLICT`. The result separates a saved value from the latest record for draft review. Save retries remain explicit actions. See the [versioned update guide](../../docs/architecture/stale-save.md).

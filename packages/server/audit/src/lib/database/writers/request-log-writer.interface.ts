@@ -1,3 +1,5 @@
+import type { PruneBatchOptions } from "./delete-in-batches.js";
+
 /**
  * No behavior lives in this file — it is not a wrapper or a pass-through.
  * This abstract class is the port for the `request_log` retention sweep:
@@ -12,5 +14,5 @@ export abstract class RequestLogWriter {
    * `audit_record` trigger (it is allowlisted — see
    * `AUDIT_TRIGGER_ALLOWLIST`), so this delete produces no `audit_log` row.
    */
-  abstract deleteRecordedBefore(cutoff: Date): Promise<number>;
+  abstract deleteRecordedBefore(cutoff: Date, options?: PruneBatchOptions): Promise<number>;
 }

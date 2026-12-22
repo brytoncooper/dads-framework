@@ -1,7 +1,6 @@
 /**
  * What: the table parts that sit straight on the page background — the
- * filter pills and applied chips in the toolbar, the hidden-columns note, and
- * the pagination row — use the full foreground, never `text-muted-foreground`
+ * filter pills and applied chips in the toolbar, and the pagination row — use the full foreground, never `text-muted-foreground`
  * and never a faded `text-foreground/NN`.
  * Why: grey text on the grey page is hard to read. Muted text belongs on the
  * white table and in popovers, where it still clears 4.5:1. The page
@@ -15,7 +14,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { useDataTable } from "../../hooks/use-data-table.js";
 import { defaultDataTableState } from "../../lib/data-table-search-params.js";
 import { AppliedFilterChips } from "./applied-filter-chips.js";
-import { DataTableHiddenColumnsNote } from "./data-table-hidden-columns-note.js";
 import { DataTablePagination } from "./data-table-pagination.js";
 import { FilterGroupToggles } from "./filter-group-toggles.js";
 import { FilterPill } from "./filter-pill.js";
@@ -25,13 +23,18 @@ afterEach(cleanup);
 /**
  * Class names that make text grey: muted ink, or the foreground faded. An
  * icon variant (`[&_svg…]:`) is not text, and a control's
- * `data-[placeholder]:` ink shows only while it holds no value.
+ * `data-[placeholder]:` or native `placeholder:` ink shows only while it holds
+ * no value.
  */
 function isGreyTextClass(className: string): boolean {
   const cut = className.lastIndexOf(":");
   const variants = className.slice(0, Math.max(cut, 0));
   const utility = className.slice(cut + 1);
-  if (variants.includes("_svg") || variants.includes("data-[placeholder]")) {
+  if (
+    variants.includes("_svg") ||
+    variants.includes("data-[placeholder]") ||
+    variants.split(":").includes("placeholder")
+  ) {
     return false;
   }
   return utility === "text-muted-foreground" || /^text-foreground\/\d+$/.test(utility);
@@ -56,20 +59,15 @@ const TYPE_OPTIONS = [
   { value: "TRANSFER", label: "Transfers" },
 ];
 
-function TableFooter({ part }: { readonly part: "pagination" | "hidden" }) {
+function TableFooter() {
   const { table } = useDataTable({
     data: [{ id: "recipe", note: "Mix" }],
     columns: [{ accessorKey: "id" }, { accessorKey: "note" }],
     pageCount: 3,
     state: defaultDataTableState,
     onStateChange: ignore,
-    initialState: { columnVisibility: { note: false } },
   });
-  return part === "pagination" ? (
-    <DataTablePagination table={table} withSelectionStatus />
-  ) : (
-    <DataTableHiddenColumnsNote table={table} />
-  );
+  return <DataTablePagination table={table} withSelectionStatus />;
 }
 
 const PAGE_BACKGROUND_PARTS: readonly (readonly [string, () => React.ReactElement])[] = [
@@ -107,8 +105,7 @@ const PAGE_BACKGROUND_PARTS: readonly (readonly [string, () => React.ReactElemen
       />
     ),
   ],
-  ["DataTablePagination", () => <TableFooter part="pagination" />],
-  ["DataTableHiddenColumnsNote", () => <TableFooter part="hidden" />],
+  ["DataTablePagination", () => <TableFooter />],
 ];
 
 describe("table text on the page background", () => {

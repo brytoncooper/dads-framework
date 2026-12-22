@@ -39,6 +39,8 @@ export type CreateTestPoolOptions = {
    * Postgres caps them so their sum stays under its `max_connections`.
    */
   readonly maxConnections?: number;
+  /** The session setting the audit trigger under test reads. Defaults to `dads.audit_actor`. */
+  readonly auditActorSettingName?: string;
 };
 
 export function createTestPool(connectionString: string, options: CreateTestPoolOptions = {}): Pool {
@@ -46,7 +48,10 @@ export function createTestPool(connectionString: string, options: CreateTestPool
     connectionString,
     ...(options.maxConnections === undefined ? {} : { max: options.maxConnections }),
   };
-  const pool = options.attributed === false ? new Pool(config) : createAttributedPool(config, testAuditActor);
+  const pool =
+    options.attributed === false
+      ? new Pool(config)
+      : createAttributedPool(config, testAuditActor, options.auditActorSettingName);
   // Idle and checked-out clients alike: a test database stopped under a
   // client must fail that client's query, never the whole test worker.
   pool.on("error", ignoreTeardownError);

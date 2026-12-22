@@ -87,6 +87,12 @@ export type RequestRecord = {
   readonly durationMs: number;
   readonly actorKind: string;
   readonly actorId: string;
+  /** The user a staff member acted for, while `actorId` stays the staff member's. Absent otherwise. */
+  readonly onBehalfOfUserId?: string;
+  /** The support session the request ran under. Absent outside one. */
+  readonly supportSessionId?: string;
+  /** The staff impersonation the request ran under. Absent for every other caller. */
+  readonly impersonationId?: string;
   readonly authMethod: string | null;
   readonly accessKind: string | null;
   readonly permission: string | null;
@@ -228,8 +234,15 @@ function whatFailed(exception: RequestRecordInput["exception"]): {
   };
 }
 
-/** The actor in force, or nobody — a request outside any context is anonymous. */
-function whoAsked(actor: AuditActor | undefined): Pick<RequestRecord, "actorKind" | "actorId"> {
+/**
+ * The actor in force, or nobody — a request outside any context is anonymous.
+ *
+ * The staff attribution fields are omitted rather than nulled when the actor
+ * has none, so a record made for an app without them is unchanged.
+ */
+function whoAsked(
+  actor: AuditActor | undefined,
+): Pick<RequestRecord, "actorKind" | "actorId" | "onBehalfOfUserId" | "supportSessionId" | "impersonationId"> {
   if (actor === undefined) {
     return {
       actorKind: "anonymous",
@@ -239,6 +252,9 @@ function whoAsked(actor: AuditActor | undefined): Pick<RequestRecord, "actorKind
   return {
     actorKind: actor.kind,
     actorId: actor.id,
+    ...(actor.onBehalfOfUserId === undefined ? {} : { onBehalfOfUserId: actor.onBehalfOfUserId }),
+    ...(actor.supportSessionId === undefined ? {} : { supportSessionId: actor.supportSessionId }),
+    ...(actor.impersonationId === undefined ? {} : { impersonationId: actor.impersonationId }),
   };
 }
 

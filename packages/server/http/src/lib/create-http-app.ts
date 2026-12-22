@@ -14,6 +14,7 @@ import { type ErrorHandlingOptions, installErrorHandling } from "./request-pipel
 import { resolveRequestId } from "./request-pipeline/request-id.js";
 import { enterRequestOrigin } from "./request-pipeline/request-origin.js";
 import { beginRequestTrace, type RequestTrace } from "./request-pipeline/request-trace.js";
+import { validateCloseGraceMs } from "./route/upgraded-sockets.js";
 import { acceptWebSocketUpgrades, isWebSocketRoutePath } from "./route/web-socket-route.js";
 
 /**
@@ -46,6 +47,12 @@ export type HttpAppOptions = {
    * deadline and past keep-alive, so neither is cut short.
    */
   readonly idleSocketTimeoutMs?: number;
+  /**
+   * How long an open WebSocket gets to answer the 1001 a closing app sends
+   * before its connection is destroyed. Default 2s. Keep it inside the time a
+   * deployment allows between SIGTERM and SIGKILL.
+   */
+  readonly webSocketCloseGraceMs?: number;
   /** Above typical load-balancer idle (60s) so the LB closes first. Default 65s. */
   readonly keepAliveTimeoutMs?: number;
   /** Probe routes kept out of the log stream. */
@@ -164,6 +171,13 @@ const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 65_000;
 const DEFAULT_IDLE_SOCKET_TIMEOUT_MS = 70_000;
 const DEFAULT_QUIET_PATHS = ["/api/health", "/api/ready"];
 
+/** The WebSocket shutdown grace, left absent when unset so the route kit's default applies. */
+function webSocketCloseFrom(options: HttpAppOptions): { closeGraceMs?: number } {
+  return options.webSocketCloseGraceMs === undefined
+    ? {}
+    : { closeGraceMs: validateCloseGraceMs(options.webSocketCloseGraceMs) };
+}
+
 /** Slow-loris bound: a client that never finishes its headers is dropped. */
 function applyHeadersTimeout(app: FastifyInstance, options: HttpAppOptions): void {
   app.server.headersTimeout = options.headersTimeoutMs ?? DEFAULT_HEADERS_TIMEOUT_MS;
@@ -205,6 +219,7 @@ function trustProxyForHops(hops: number): NonNullable<FastifyServerOptions["trus
  * origins, and the non-disableable resource bounds above.
  */
 export async function createHttpApp(options: HttpAppOptions): Promise<FastifyInstance> {
+  const webSocketClose = webSocketCloseFrom(options);
   const app = Fastify({
     logger: loggerOptionsFrom(options),
     // resolveRequestId is the same ingress the old middleware used: trust a
@@ -246,7 +261,7 @@ export async function createHttpApp(options: HttpAppOptions): Promise<FastifyIns
     }
     // The first WebSocket route makes the app route upgrades through Fastify.
     if (route.method === "GET" && isWebSocketRoutePath(route.url)) {
-      acceptWebSocketUpgrades(app);
+      acceptWebSocketUpgrades(app, webSocketClose);
     }
   });
 

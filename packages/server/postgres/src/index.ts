@@ -4,7 +4,15 @@ export {
   type ActorStampableClient,
   type AuditActorSource,
 } from "./lib/attributed-pool.js";
+export { DEFAULT_AUDIT_ACTOR_SETTING_NAME } from "./lib/audit-actor-setting-name.js";
 export { bytea } from "./lib/bytea-column.js";
+export { compileColumnClause, escapeLikePattern } from "./lib/compile-column-clause.js";
+export {
+  compileFilters,
+  type FilterColumnMap,
+  type FilterColumnResolver,
+  type FilterColumnTarget,
+} from "./lib/compile-filters.js";
 export {
   connectPostgresClient,
   type PostgresClient,
@@ -17,8 +25,17 @@ export {
   createPostgresConnection,
   type CreatePostgresConnectionOptions,
   type PostgresConnection,
-  type PostgresPoolErrorLog,
 } from "./lib/create-postgres-connection.js";
+export {
+  createPostgresLockPool,
+  LOCK_POOL_BRAND,
+  type CreatePostgresLockPoolOptions,
+  type LockPool,
+  type LockPoolBrand,
+  type PostgresLockPool,
+} from "./lib/lock-pool.js";
+export { NestedQueryPoolCheckoutError } from "./lib/nested-checkout-guard.js";
+export type { PostgresPoolErrorLog } from "./lib/pool-lifecycle.js";
 export {
   databaseService,
   postgresPoolService,

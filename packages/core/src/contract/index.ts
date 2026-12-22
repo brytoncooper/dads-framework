@@ -10,6 +10,7 @@ export * from "./lib/entity-responses.js";
 export * from "./lib/enum-vocabulary.js";
 export * from "./lib/envelope.schema.js";
 export * from "./lib/extensible-enum.js";
+export * from "./lib/filter-spec/index.js";
 export * from "./lib/list-query.js";
 export type {
   FinishLiveActionRunInput,

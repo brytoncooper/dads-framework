@@ -36,6 +36,17 @@ export type SplitButtonItem = {
   readonly describedBy?: string;
 };
 
+function splitButtonCaretClassName(variant: ButtonVariant): string {
+  const outlined = variant === "outline";
+  const filled = FILLED_VARIANTS.includes(variant);
+  return cn(
+    "relative rounded-l-none focus-visible:z-10",
+    outlined && "border-0 border-l border-input bg-transparent shadow-none disabled:opacity-100 dark:bg-transparent",
+    filled && "border-l border-l-background/40",
+    !outlined && !filled && variant !== "quiet" && "-ml-px",
+  );
+}
+
 /**
  * A primary action with an attached caret that opens a menu of related
  * actions. Variants and sizes are Button's own, so it sits among ordinary
@@ -64,16 +75,27 @@ export function SplitButton({
   readonly className?: string;
 }) {
   const t = useOverlaysCopy();
-  const filled = FILLED_VARIANTS.includes(variant);
+  const outlined = variant === "outline";
   return (
-    <div data-slot="split-button" className={cn("inline-flex items-stretch", className)}>
+    <div
+      data-slot="split-button"
+      data-disabled={disabled || undefined}
+      className={cn(
+        "inline-flex w-fit shrink-0 items-stretch",
+        outlined && "rounded-md border border-input bg-card shadow-xs data-[disabled]:opacity-50 dark:bg-input/30",
+        className,
+      )}
+    >
       <Button
         type="button"
         variant={variant}
         size={size}
         disabled={disabled}
         onClick={onClick}
-        className="rounded-r-none"
+        className={cn(
+          "relative rounded-r-none focus-visible:z-10",
+          outlined && "border-0 bg-transparent shadow-none disabled:opacity-100 dark:bg-transparent",
+        )}
       >
         {children}
       </Button>
@@ -85,7 +107,7 @@ export function SplitButton({
             size={CARET_SIZE[size]}
             disabled={disabled}
             aria-label={menuLabel ?? t("overlays.splitButton.moreActions")}
-            className={cn("rounded-l-none", filled ? "border-l border-l-background/40" : "-ml-px")}
+            className={splitButtonCaretClassName(variant)}
           >
             <ChevronDown aria-hidden="true" />
           </Button>

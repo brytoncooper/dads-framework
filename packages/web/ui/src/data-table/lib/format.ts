@@ -43,4 +43,11 @@ export function formatDate(
     return "";
   }
 }
-import type { ExplicitDateTimeFormatOptions, LocaleFormatting } from "../../copy/index.js";
+import { type ExplicitDateTimeFormatOptions, type LocaleFormatting, resolveReaderTimeZone } from "../../copy/index.js";
+
+const READER_TIME_ZONE = resolveReaderTimeZone();
+
+/** A calendar day as the reader's month and day, such as "Nov 30", for tight spaces. */
+export function formatShortCalendarDate(date: Date, formatting: LocaleFormatting): string {
+  return formatting.formatDateTime(date, { month: "short", day: "numeric", timeZone: READER_TIME_ZONE });
+}

@@ -33,11 +33,20 @@ export type RouteLogger = {
   error(obj: object, msg?: string): void;
 };
 
-/** What a handler receives: parsed inputs, the subject, and nothing else. */
+/** A request's headers: lowercase names, a repeated header as the engine joined or listed it. */
+export type RouteRequestHeaders = Readonly<Record<string, string | readonly string[] | undefined>>;
+
+/** What a handler receives: parsed inputs, the headers, the subject, and nothing else. */
 export type RouteHandlerContext<Params, Query, Body, Subject> = {
   readonly params: Params;
   readonly query: Query;
   readonly body: Body;
+  /**
+   * The request's headers, read-only and unvalidated. For what a client says
+   * about itself (its version, its installation), never for who the caller is:
+   * that is `subject`.
+   */
+  readonly headers: RouteRequestHeaders;
   readonly subject: Subject;
   /** Authenticated account for audit; subject may be a company-qualified actor. */
   readonly authenticatedSubject: Subject;
@@ -106,6 +115,8 @@ export type RawRouteInput = {
   readonly params: unknown;
   readonly query: unknown;
   readonly body: unknown;
+  /** The pipeline always supplies this; direct execution may omit it, and the handler then sees none. */
+  readonly headers?: RouteRequestHeaders;
   readonly subject: SubjectRef | null;
   /** The pipeline always supplies this; direct identity-context execution may omit it. */
   readonly authenticatedSubject?: SubjectRef | null;

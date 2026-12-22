@@ -33,19 +33,15 @@ export function DataTableSearchInput({
   // What a settled timer commits: the box as it is then, so a timer set
   // before the reader emptied the box cannot write the old term back.
   const latestText = React.useRef(value);
-  // Terms written and not yet seen back as `value`, oldest first. The router
-  // never commits a navigation a newer one overtook, so when one of these
-  // arrives, the older ones never will.
-  const unechoedWrites = React.useRef<string[]>([]);
+  // The newest term this box wrote that has not come back as `value` yet. The
+  // router never shows a navigation a newer one overtook, so only the newest
+  // write can come back; any other value is from outside.
+  const pendingWrite = React.useRef<string | undefined>(undefined);
 
   React.useEffect(() => {
-    // The newest copy: a term written twice lands as its later write.
-    const echo = unechoedWrites.current.lastIndexOf(value);
-    if (echo !== -1) {
-      unechoedWrites.current = unechoedWrites.current.slice(echo + 1);
-      return;
-    }
-    unechoedWrites.current = [];
+    const ownEcho = value === pendingWrite.current;
+    pendingWrite.current = undefined;
+    if (ownEcho) return;
     latestText.current = value;
     setText(value);
   }, [value]);
@@ -56,18 +52,17 @@ export function DataTableSearchInput({
    * the box would otherwise show a term the list is not using.
    */
   function commit(term: string, resend = false): void {
-    const pending = unechoedWrites.current.at(-1);
     if (term === value) {
-      // Back to the URL's own term: nothing to wait for, and any pending
-      // write has to be overtaken so it cannot land after this.
-      unechoedWrites.current = [];
-      if (pending !== undefined) onCommit(term);
+      // Back to the URL's own term: nothing comes back, but a pending write
+      // still has to be overtaken so it cannot land after this.
+      if (pendingWrite.current !== undefined) {
+        pendingWrite.current = undefined;
+        onCommit(term);
+      }
       return;
     }
-    if (term === pending && !resend) return;
-    if (term !== pending) {
-      unechoedWrites.current = [...unechoedWrites.current, term];
-    }
+    if (term === pendingWrite.current && !resend) return;
+    pendingWrite.current = term;
     onCommit(term);
   }
   const scheduleCommit = useDebouncedCallback(() => {

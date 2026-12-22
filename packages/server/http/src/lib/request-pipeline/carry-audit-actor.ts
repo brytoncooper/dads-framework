@@ -29,6 +29,7 @@ import type { SubjectRef } from "@dads-framework/access/runtime";
 import { rememberRequestActor } from "../request-log/request-outcome.js";
 import type { AccessDecision } from "./enforce-access.js";
 import { requestIdOf } from "./request-id.js";
+import type { SubjectImpersonation } from "./resolved-caller.js";
 
 /**
  * How a resolved request becomes an actor — what
@@ -39,7 +40,43 @@ export type AuditActorForSubject = (input: {
   readonly subject: SubjectRef | null;
   readonly authenticatedSubject: SubjectRef | null;
   readonly requestId: string;
+  /** A staff member signed in as `authenticatedSubject`. Absent for every other caller. */
+  readonly impersonation?: SubjectImpersonation;
 }) => AuditActor;
+
+/** Who a settled request resolved to, on either side of the decision. */
+type ResolvedIdentity = {
+  readonly subject: SubjectRef | null;
+  readonly authenticatedSubject: SubjectRef | null;
+  readonly impersonation?: SubjectImpersonation;
+};
+
+/**
+ * The application's actor for this request. While a staff member is signed in
+ * as the user, a mapper that does not name the impersonation itself is
+ * completed here: the staff member is the actor, acting for the user, whatever
+ * kind the subject mapped to. Otherwise their writes would be recorded as the
+ * user's own.
+ */
+function actorFor(
+  auditActorForSubject: AuditActorForSubject,
+  request: FastifyRequest,
+  identity: ResolvedIdentity,
+): AuditActor {
+  const { subject, authenticatedSubject, impersonation } = identity;
+  const requestId = requestIdOf(request);
+  if (impersonation === undefined) return auditActorForSubject({ subject, authenticatedSubject, requestId });
+  const actor = auditActorForSubject({ subject, authenticatedSubject, requestId, impersonation });
+  if (actor.impersonationId !== undefined) return actor;
+  return {
+    ...actor,
+    kind: "user",
+    id: impersonation.actorUserId,
+    impersonationId: impersonation.impersonationId,
+    ...(authenticatedSubject === null ? {} : { onBehalfOfUserId: authenticatedSubject.id }),
+    ...(impersonation.reason === undefined ? {} : { reason: impersonation.reason }),
+  };
+}
 
 /**
  * Attributes everything this request goes on to do to `anonymous`, from the
@@ -69,18 +106,11 @@ export function enterAnonymousRequestActor(request: FastifyRequest): void {
 export function carryResolvedAuditActor<T>(
   auditActorForSubject: AuditActorForSubject | undefined,
   request: FastifyRequest,
-  decision: {
-    readonly subject: SubjectRef | null;
-    readonly authenticatedSubject: SubjectRef | null;
-  },
+  decision: ResolvedIdentity,
   work: () => Promise<T>,
 ): Promise<T> {
   if (auditActorForSubject === undefined) return work();
-  const actor = auditActorForSubject({
-    subject: decision.subject,
-    authenticatedSubject: decision.authenticatedSubject,
-    requestId: requestIdOf(request),
-  });
+  const actor = actorFor(auditActorForSubject, request, decision);
   // The context below closes when the handler returns, and the request row is
   // built after that. Written down here, the row still knows who this was.
   rememberRequestActor(request, actor);
@@ -99,12 +129,5 @@ export function rememberRefusedAuditActor(
 ): void {
   if (auditActorForSubject === undefined) return;
   if (refusal.outcome === "unauthenticated") return;
-  rememberRequestActor(
-    request,
-    auditActorForSubject({
-      subject: refusal.subject,
-      authenticatedSubject: refusal.authenticatedSubject,
-      requestId: requestIdOf(request),
-    }),
-  );
+  rememberRequestActor(request, actorFor(auditActorForSubject, request, refusal));
 }

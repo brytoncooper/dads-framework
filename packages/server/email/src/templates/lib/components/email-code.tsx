@@ -1,7 +1,8 @@
 import { Section, Text } from "@react-email/components";
 import React from "react";
 import type { CSSProperties, ReactElement } from "react";
-import { emailTheme } from "../email-theme.js";
+import { useEmailTheme } from "../email-theme-context.js";
+import type { EmailTheme } from "../email-theme.js";
 
 /**
  * A code the reader has to carry somewhere else — a pickup code read aloud at
@@ -11,35 +12,38 @@ import { emailTheme } from "../email-theme.js";
  * shows only text.
  */
 
-const { color, font, fontSize, lineHeight, space } = emailTheme;
+function sectionStyle({ color, radius, space }: EmailTheme): CSSProperties {
+  return {
+    margin: `${space.lg} 0`,
+    padding: space.md,
+    backgroundColor: color.muted,
+    border: `1px solid ${color.border}`,
+    borderRadius: radius.sm,
+    textAlign: "center",
+  };
+}
 
-const sectionStyle: CSSProperties = {
-  margin: `${space.lg} 0`,
-  padding: space.md,
-  backgroundColor: color.muted,
-  border: `1px solid ${color.border}`,
-  borderRadius: emailTheme.radius.sm,
-  textAlign: "center",
-};
-
-const codeStyle: CSSProperties = {
-  margin: 0,
-  color: color.foreground,
-  fontFamily: font.mono,
-  fontSize: fontSize.code,
-  lineHeight: lineHeight.code,
-  fontWeight: 600,
-  letterSpacing: "0.12em",
-};
+function codeStyle({ color, font, fontSize, lineHeight }: EmailTheme): CSSProperties {
+  return {
+    margin: 0,
+    color: color.foreground,
+    fontFamily: font.mono,
+    fontSize: fontSize.code,
+    lineHeight: lineHeight.code,
+    fontWeight: 600,
+    letterSpacing: "0.12em",
+  };
+}
 
 export type EmailCodeProps = {
   readonly code: string;
 };
 
 export function EmailCode({ code }: EmailCodeProps): ReactElement {
+  const theme = useEmailTheme();
   return (
-    <Section style={sectionStyle}>
-      <Text style={codeStyle}>{code}</Text>
+    <Section style={sectionStyle(theme)}>
+      <Text style={codeStyle(theme)}>{code}</Text>
     </Section>
   );
 }

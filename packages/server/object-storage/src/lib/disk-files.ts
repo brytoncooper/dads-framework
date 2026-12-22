@@ -4,7 +4,7 @@
  * volume's free space, and the box's signing key.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { link, mkdir, open, readdir, readFile, rm, stat, statfs } from "node:fs/promises";
+import { link, mkdir, open, readdir, readFile, rename, rm, stat, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /** Free and total bytes of the volume the root is on. */
@@ -24,6 +24,13 @@ export type SettledFile = {
 
 /** Marks a file written but not yet renamed into place: never an object. */
 export const TEMP_MARKER = ".tmp-";
+
+/** Under the root: each object, with its sidecar beside it. */
+export const OBJECTS_FOLDER = "objects";
+export const SIDECAR_SUFFIX = ".meta.json";
+/** Under the root: the metadata a multipart upload fixed for its object. */
+export const OBJECT_METADATA_FOLDER = "object-metadata";
+export const METADATA_SUFFIX = ".json";
 
 const SIGNING_KEY_FILE = "signing-key";
 const SIGNING_KEY_BYTES = 32;
@@ -48,6 +55,54 @@ export async function writeTemp(path: string, bytes: Uint8Array, written: string
     await handle.close();
   }
   return temp;
+}
+
+/** A file as it stood before a change, held so that a failed change can put it back. */
+export type HeldFile = {
+  /** Puts the held file back, or removes what the change wrote when there was none. Needs no free space. */
+  readonly restore: () => Promise<void>;
+  /** Drops the hold; a leftover is a temp file the sweep removes. Never rejects. */
+  readonly release: () => Promise<void>;
+};
+
+/** Holds the file now at `path` under a temp name by hard link, so no bytes are copied. */
+export async function holdFile(path: string): Promise<HeldFile> {
+  const held = `${path}${TEMP_MARKER}${randomBytes(6).toString("hex")}`;
+  const release = () => rm(held, { force: true }).catch(() => undefined);
+  try {
+    await link(path, held);
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+    return { restore: () => rm(path, { force: true }), release };
+  }
+  return {
+    restore: async () => {
+      // A rename onto the same file does nothing, so the hold is dropped too.
+      await rename(held, path);
+      await release();
+    },
+    release,
+  };
+}
+
+/** A written temp file and the path it is renamed to. */
+type Staged = { readonly temp: string; readonly path: string };
+
+/**
+ * Renames the sidecar, then the body, into place: a cut between the two leaves
+ * the old body under the new sidecar, which `get` answers as missing. When a
+ * rename fails, the previous sidecar goes back, so the old object still reads.
+ */
+export async function renameSidecarThenBody(sidecar: Staged, body: Staged): Promise<void> {
+  const previous = await holdFile(sidecar.path);
+  try {
+    await rename(sidecar.temp, sidecar.path);
+    await rename(body.temp, body.path);
+  } catch (error) {
+    await previous.restore().catch(() => undefined);
+    throw error;
+  }
+  await previous.release();
 }
 
 /** Makes a rename in the folder durable across a power cut. */

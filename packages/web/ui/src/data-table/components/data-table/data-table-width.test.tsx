@@ -1,8 +1,8 @@
 /**
  * What: no DataTable column is ever hidden by screen width. Wide screens pin
  * the identifying and actions columns and keep every other column; the reader
- * alone hides columns through the Columns menu, remembered per table and
- * announced with a Show All note; phones render every row as a card that opens
+ * alone hides columns through the Settings menu, remembered per table and
+ * counted on its button; phones render every row as a card that opens
  * its record on tap, or, with no record link, expands in place to every field
  * (reader-hidden ones included), and a phone toolbar keeps the primary controls
  * and search in view beside one Filters button whose sheet holds the rest,
@@ -18,7 +18,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Button } from "../../../elements/index.js";
 
 import { useDataTable } from "../../hooks/use-data-table.js";
-import { columnVisibilityStorageKey } from "../../lib/column-visibility-storage.js";
+import { DEFAULT_DATA_TABLE_CONFIG } from "../../config/data-table-defaults.js";
+import { columnLayoutStorageKey } from "../../lib/column-layout-storage.js";
 import { DataTable } from "./data-table.js";
 import { DataTableSkeleton } from "./data-table-skeleton.js";
 import { DataTableToolbar } from "./data-table-toolbar.js";
@@ -40,6 +41,12 @@ import {
   TypedLoadsTable,
 } from "./test-support/data-table-width-test-fixture.js";
 
+const VISIBILITY_KEY = columnLayoutStorageKey(
+  DEFAULT_DATA_TABLE_CONFIG.storageKeyPrefix,
+  TABLE_ID,
+  "column-visibility",
+);
+
 beforeEach(setUpWidthTests);
 afterEach(tearDownWidthTests);
 
@@ -55,6 +62,8 @@ describe("DataTable on wide screens", () => {
       expect(pinned?.style.position).toBe("sticky");
       expect(pinned?.style.left).toBe("0px");
       expect(pinned?.getAttribute("data-pinned")).toBe("left");
+      expect(pinned?.getAttribute("data-pinned-edge")).toBe("left");
+      expect(pinned?.style.boxShadow).toBe("");
       expect(pinned?.style.background).toBe("");
       expect(pinned?.style.opacity).toBe("");
     }
@@ -63,11 +72,33 @@ describe("DataTable on wide screens", () => {
 
     const actionsCell = screen.getByRole("button", { name: "Void Ticket" }).closest("td");
     expect(actionsCell?.getAttribute("data-pinned")).toBe("right");
+    expect(actionsCell?.getAttribute("data-pinned-edge")).toBe("right");
     expect(actionsCell?.style.right).toBe("0px");
+    expect(actionsCell?.style.boxShadow).toBe("");
+    expect(actionsCell?.style.width).toBe("1px");
 
     const carrierCell = screen.getByRole("cell", { name: "Prairie Freight" });
     expect(carrierCell.style.position).toBe("");
     expect(carrierCell.hasAttribute("data-pinned")).toBe(false);
+    expect(carrierCell.hasAttribute("data-pinned-edge")).toBe(false);
+  });
+
+  it("offsets the identifying column past an un-sized selection column by 40px, not 150px", () => {
+    function SelectableLoadsTable() {
+      const { table } = useDataTable({
+        data: LOADS,
+        columns: [{ id: "select", cell: () => <input type="checkbox" aria-label="Select" /> }, ...COLUMNS],
+        pageCount: 1,
+        tableId: `${TABLE_ID}-selectable`,
+      });
+      return <DataTable table={table} />;
+    }
+
+    render(<SelectableLoadsTable />);
+
+    const ticketCell = screen.getByRole("cell", { name: "T-1001" });
+    expect(ticketCell.style.left).toBe("40px");
+    expect(ticketCell.getAttribute("data-pinned-edge")).toBe("left");
   });
 });
 
@@ -91,32 +122,28 @@ describe("DataTable Columns menu", () => {
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Carrier" }));
 
     expect(headerNames()).not.toContain("Carrier");
-    expect(screen.getByText("1 Column Hidden")).toBeDefined();
-    expect(JSON.parse(window.localStorage.getItem(columnVisibilityStorageKey(TABLE_ID)) ?? "{}")).toEqual({
+    expect(screen.getByRole("button", { name: "Settings, 1 Hidden" }).textContent).toBe("Settings1 Hidden");
+    expect(JSON.parse(window.localStorage.getItem(VISIBILITY_KEY) ?? "{}")).toEqual({
       carrier: false,
     });
 
     unmount();
     render(<LoadsTable />);
     expect(headerNames()).not.toContain("Carrier");
-    expect(screen.getByText("1 Column Hidden")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Settings, 1 Hidden" })).toBeDefined();
   });
 
-  it("brings every hidden column back from the note's Show All", () => {
-    window.localStorage.setItem(
-      columnVisibilityStorageKey(TABLE_ID),
-      JSON.stringify({ carrier: false, loadedAt: false }),
-    );
+  it("brings every hidden column back from the Settings menu's Reset Layout", () => {
+    window.localStorage.setItem(VISIBILITY_KEY, JSON.stringify({ carrier: false, loadedAt: false }));
     render(<LoadsTable />);
 
-    const note = screen.getByText("2 Columns Hidden").parentElement;
-    const showAll = note?.querySelector("button");
-    expect(showAll?.textContent).toBe("Show All");
-    if (showAll) fireEvent.click(showAll);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Settings, 2 Hidden" }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reset Layout" }));
 
     expect(headerNames()).toContain("Carrier");
     expect(headerNames()).toContain("Loaded");
     expect(screen.queryByText(/Hidden/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeDefined();
   });
 
   it("keeps an unnamed table's choice for this visit only", () => {
@@ -225,7 +252,8 @@ describe("DataTable on phones", () => {
 
     expect(screen.getByText("No loads match these filters.")).toBeDefined();
     expect(screen.getByRole("button", { name: "Clear Filters" })).toBeDefined();
-    expect(screen.getByText("Page 1 of 1")).toBeDefined();
+    expect(screen.getByRole<HTMLInputElement>("spinbutton", { name: "Page" }).value).toBe("1");
+    expect(screen.getByText("of 1")).toBeDefined();
   });
 
   it("draws the loading skeleton as cards", () => {
@@ -235,11 +263,11 @@ describe("DataTable on phones", () => {
     expect(container.querySelectorAll('[data-slot="data-table-skeleton-cards"] > li')).toHaveLength(3);
   });
 
-  it("drops the Columns menu and hidden-columns note, and expands to reader-hidden fields", () => {
-    window.localStorage.setItem(columnVisibilityStorageKey(TABLE_ID), JSON.stringify({ carrier: false }));
+  it("drops the Settings menu and its hidden count, and expands to reader-hidden fields", () => {
+    window.localStorage.setItem(VISIBILITY_KEY, JSON.stringify({ carrier: false }));
     const { container } = render(<UnlinkedLoadsTable />);
 
-    expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Settings/ })).toBeNull();
     expect(screen.queryByText(/Hidden/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
@@ -298,7 +326,7 @@ describe("DataTable on phones", () => {
       "Open Loads",
     ]);
     expect(screen.getByRole("searchbox", { name: "Search Tickets" })).toBeDefined();
-    for (const name of ["Yesterday", "Pick Dates", "Columns"]) {
+    for (const name of ["Yesterday", "Pick Dates", "Settings"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
 
@@ -317,6 +345,35 @@ describe("DataTable on phones", () => {
 
     fireEvent.click(within(sheet).getByRole("button", { name: "Show Results" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("hides the primary strip when its only control draws nothing at phone width", () => {
+    // A trailing control may return null on a phone; its strip must not leave a gap above the search row.
+    function Nothing() {
+      return null;
+    }
+    function TrailingOnlyTable() {
+      const { table } = useDataTable({
+        data: LOADS,
+        columns: COLUMNS,
+        pageCount: 1,
+        tableId: TABLE_ID,
+      });
+      return (
+        <DataTable table={table}>
+          <DataTableToolbar
+            table={table}
+            trailing={<Nothing />}
+            search={<input type="search" aria-label="Search Tickets" />}
+          />
+        </DataTable>
+      );
+    }
+    const { container } = render(<TrailingOnlyTable />);
+
+    const strip = container.querySelector('[data-slot="data-table-toolbar-primary"]');
+    expect(strip?.childElementCount).toBe(0);
+    expect(strip?.className).toContain("empty:hidden");
   });
 
   it("lays filter groups flat in the sheet, applies them, and shows their chips", () => {

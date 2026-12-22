@@ -8,6 +8,24 @@ Pagination queries reject undeclared keys, including when extended. Response env
 
 The package also provides namespaced channel names, request ID and API path helpers, and UUID v7 entity ID schemas and minting.
 
+`filterSpec` declares a list endpoint's filterable columns and parses the compact `filters` query parameter into typed clauses. See [column filters](contract/README.md#column-filters).
+
+## Audit actor
+
+`AuditActor` carries `kind`, `id`, and `requestId`, plus optional fields that are omitted from the stored setting when absent. `supportSessionId`, `onBehalfOfUserId`, and `impersonationId` (1 to 255 characters) attribute a write a staff member made for a user: `id` stays the staff member's and `onBehalfOfUserId` names the user. `runWithAuditActor`, `enterAuditActor`, and `withReason` keep them.
+
+## Request work
+
+`chargeDatabaseQuery` and `chargeAuthorizationCheck` charge the current request. Queries issued inside `chargeAuthorizationCheck` are part of that check: they add to `authzCheckCount` and `authzMs` and never to `dbQueryCount` or `dbMs`. A driver that reports completion through a callback takes `captureDatabaseQueryCharge()` when it issues the statement and calls the result with the elapsed milliseconds.
+
+## Diagnostics
+
+`describeException` returns the fault's `type`, `message`, `stack`, and `fingerprint`, and up to four `causes`, nearest first. An error with a Postgres SQLSTATE also carries `postgres: { code, constraint? }`. The driver's `detail` is never read, because it quotes row values. Causes do not affect the fingerprint. The `log` driver writes `causes` and `postgres` when present; the `sentry` driver sends the chain as linked exceptions with `[code=…, constraint=…]` after the message.
+
+## Cross-domain references
+
+`checkCrossDomainReferences(pool, references, { statementTimeoutMs })` and `new CheckCrossDomainReferences({ pool, references, statementTimeoutMs })` check declared references against a database. `statementTimeoutMs` is optional. Absent, the pool's own timeout stays in force. Set, such as `300_000` for a full scan, each reference runs in its own transaction with that `statement_timeout`, and the connection returns to the pool unchanged. The value must be a whole number from 1 to 2147483647, and the pool must provide `connect()`, as a `pg` pool does. A client-side `query_timeout` on the pool still applies.
+
 ## Versioned writes
 
 Use `rowVersionSchema` on read and success responses and spread `expectedRowVersionFields` into strict update bodies. `ROW_VERSION_CONFLICT` identifies an authorized stale save. See the [versioned update guide](../../docs/architecture/stale-save.md).

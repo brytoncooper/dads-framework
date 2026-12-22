@@ -1,36 +1,13 @@
 import type { Column, Table } from "@tanstack/react-table";
-import { ListFilter, X } from "lucide-react";
 import * as React from "react";
 
-import { FormattedInteger } from "../../../copy/index.js";
-import { Badge, Button, cn } from "../../../elements/index.js";
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "../../../overlays/index.js";
-
-import { useDataTableCopy } from "../../copy/data-table-copy.js";
+import { useHeaderFilterChipGroups } from "../../hooks/use-header-filter-chip-groups.js";
 import { useIsPhoneWidth } from "../../hooks/use-is-phone-width.js";
-import {
-  clearClearableColumnFilters,
-  countClearableColumnFilters,
-  hasClearableColumnFilters,
-} from "../../lib/clearable-column-filters.js";
+import { clearClearableColumnFilters, countClearableColumnFilters } from "../../lib/clearable-column-filters.js";
 import { countAppliedFilterValues, type FilterGroup } from "../../lib/filter-groups.js";
 import { AppliedFilterChips } from "./applied-filter-chips.js";
-import { DataTableColumnsMenu } from "./data-table-columns-menu.js";
-import { FilterGroupToggles } from "./filter-group-toggles.js";
-import { FilterPill } from "./filter-pill.js";
-
-import { DataTableToolbarFilter } from "./data-table-toolbar-filter.js";
-
-const CONTROL_SIZING =
-  "[&_[data-slot=button]]:h-8 [&_[data-slot=button][data-variant=outline]]:border-input [&_[data-slot=popover-trigger]]:h-8 [&_[data-slot=popover-trigger]]:border-input [&_[data-slot=select-trigger]]:h-8 [&_[data-slot=select-trigger]]:border-input";
+import { DataTablePhoneToolbar } from "./data-table-toolbar-phone.js";
+import { DataTableWideToolbar } from "./data-table-toolbar-wide.js";
 
 type DataTableToolbarProps<TData> = React.ComponentProps<"div"> & {
   table: Table<TData>;
@@ -54,7 +31,7 @@ type DataTableToolbarProps<TData> = React.ComponentProps<"div"> & {
    */
   filterGroups?: readonly FilterGroup[];
   /**
-   * Groups whose control the caller renders itself, such as a Facility
+   * Groups whose control the caller renders itself, such as a location
    * picker passed as `children`. The toolbar adds no pill for them: it only
    * shows their applied values as removable chips, and counts them for the
    * phone Filters badge.
@@ -65,6 +42,14 @@ type DataTableToolbarProps<TData> = React.ComponentProps<"div"> & {
    * it each group is cleared through its own `onSelectedChange`.
    */
   onClearAllFilters?: () => void;
+  /**
+   * Set when `onClearAllFilters` also clears the column-header filters, such as
+   * a page whose header filters live in the URL and are dropped by the same
+   * write. Clear All then calls only that handler: a second write from the
+   * table would act on a stale URL and restore what the first one cleared.
+   * Without it, Clear All also clears the clearable column filters.
+   */
+  clearAllHandlesHeaderFilters?: boolean;
   /**
    * How many rows the current narrowing matches, for the phone sheet's
    * "Show 12 Results" button. Without it the button reads "Show Results".
@@ -96,13 +81,32 @@ type DataTableToolbarProps<TData> = React.ComponentProps<"div"> & {
    * stays in view.
    */
   trailing?: React.ReactNode;
+  /**
+   * Draws the Columns menu at the right edge on wide screens. On by default;
+   * a table that offers column choices elsewhere (such as a band inside the
+   * table frame) turns it off so the reader meets one Columns control.
+   */
+  columnsMenu?: boolean;
 };
 
 /**
  * The basic DataTable toolbar. On wide screens one row: the search, a
  * `FilterPill` per filter group, the caller's children (such as a "+ Filter"
  * menu), `leading` controls with the per-column filters and Reset, and at the
- * right edge the `trailing` control followed by the Columns menu. Applied filter-group values sit as chips under it.
+ * right edge the `trailing` control followed by the Columns menu. Applied
+ * filter values, those of column-header filters included, sit as chips under
+ * it.
+ *
+ * When that row would not fit the toolbar's own width (a narrow window, or a
+ * table in a narrow column), it never wraps: the filter pills, children, and
+ * column filters fold into the same Filters button and sheet a phone uses
+ * (opening from the side), leaving the search, Filters, `leading`, `trailing`
+ * and Columns on one line. It opens out again once the full row fits.
+ *
+ * Passed as the `children` of a `DataTable`, on wide screens it is the table's
+ * top bar: it renders inside the table frame above the column headers
+ * (`data-attached`), the frame's band supplies the padding, and spacing
+ * tightens. Rendered on its own it keeps its own padding.
  *
  * On phones the search stays in view beside one Filters button whose bottom
  * sheet holds every secondary control: the filter groups as toggle chips,
@@ -115,279 +119,64 @@ type DataTableToolbarProps<TData> = React.ComponentProps<"div"> & {
  */
 export function DataTableToolbar<TData>({
   table,
-  children,
-  leading,
-  search,
   filterGroups = NO_FILTER_GROUPS,
   chipGroups = NO_FILTER_GROUPS,
   onClearAllFilters,
-  resultCount,
+  clearAllHandlesHeaderFilters = false,
   activeFilterCount,
   phonePrimary,
   phoneFilters,
-  trailing,
-  className,
-  ...props
+  columnsMenu = true,
+  ...layout
 }: DataTableToolbarProps<TData>) {
   const isPhoneWidth = useIsPhoneWidth();
-  const columns = React.useMemo(() => table.getAllColumns().filter((column) => column.getCanFilter()), [table]);
-  const chips = (
-    <AppliedFilterChips
-      groups={[...filterGroups, ...chipGroups]}
-      {...(onClearAllFilters ? { onClearAll: onClearAllFilters } : {})}
+  const columns = readFilterableColumns(table);
+  const pageGroups = [...filterGroups, ...chipGroups];
+  const headerGroups = useHeaderFilterChipGroups(table, columns);
+  const appliedGroups = [...pageGroups, ...headerGroups];
+
+  const clearAll = () => {
+    if (onClearAllFilters === undefined) clearEachGroup(pageGroups);
+    else onClearAllFilters();
+    if (headerGroups.length > 0 && !(clearAllHandlesHeaderFilters && onClearAllFilters)) {
+      clearClearableColumnFilters(table);
+    }
+  };
+
+  const shared = {
+    ...layout,
+    table,
+    columns,
+    filterGroups,
+    chips: <AppliedFilterChips groups={appliedGroups} onClearAll={clearAll} />,
+    activeFilterCount: activeFilterCount ?? countClearableColumnFilters(table) + countAppliedFilterValues(pageGroups),
+  };
+  return isPhoneWidth ? (
+    <DataTablePhoneToolbar {...shared} phonePrimary={phonePrimary} phoneFilters={phoneFilters} />
+  ) : (
+    <DataTableWideToolbar
+      {...shared}
+      columnsMenu={columnsMenu}
+      hasAppliedValues={countAppliedFilterValues(appliedGroups) > 0}
     />
-  );
-
-  if (isPhoneWidth) {
-    return (
-      <div
-        role="toolbar"
-        aria-orientation="horizontal"
-        className={cn("flex w-full min-w-0 flex-col gap-2 p-1", CONTROL_SIZING, className)}
-        {...props}
-      >
-        <DataTablePhoneToolbarControls
-          table={table}
-          columns={columns}
-          search={search}
-          filterGroups={filterGroups}
-          chipGroups={chipGroups}
-          phoneFilters={phoneFilters}
-          phonePrimary={phonePrimary}
-          leading={leading}
-          trailing={trailing}
-          resultCount={resultCount}
-          activeFilterCount={activeFilterCount}
-        >
-          {children}
-        </DataTablePhoneToolbarControls>
-        {chips}
-      </div>
-    );
-  }
-
-  const hasActions = isRendered(search) || filterGroups.length > 0 || React.Children.count(children) > 0;
-  return (
-    <div
-      role="toolbar"
-      aria-orientation="horizontal"
-      className={cn("flex w-full min-w-0 flex-col gap-2 p-1", CONTROL_SIZING, className)}
-      {...props}
-    >
-      <div data-slot="data-table-toolbar-row" className="flex w-full min-w-0 flex-wrap items-center gap-2">
-        {hasActions ? (
-          <div data-slot="data-table-toolbar-actions" className="flex min-w-0 flex-wrap items-center gap-2">
-            {search}
-            {filterGroups.map(({ id, ...group }) => (
-              <FilterPill key={id} {...group} />
-            ))}
-            {children}
-          </div>
-        ) : null}
-        <div data-slot="data-table-toolbar-filters" className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden">
-          {leading}
-          <DataTableToolbarFilters table={table} columns={columns} />
-        </div>
-        <div data-slot="data-table-toolbar-columns" className="ml-auto flex items-center gap-2 self-start empty:hidden">
-          {trailing}
-          <DataTableColumnsMenu table={table} />
-        </div>
-      </div>
-      {chips}
-    </div>
   );
 }
 
 const NO_FILTER_GROUPS: readonly FilterGroup[] = [];
 
 /**
- * The page's primary tabs on a phone. Each group keeps its buttons on one
- * line and takes a line of its own when two do not fit, so every tab stays in
- * view; a group wider than the screen scrolls by itself.
+ * Read on every render rather than remembered per table: a filter whose
+ * choices load after the first render turns its column filterable then, and
+ * its control and applied chip must follow.
  */
-function DataTablePrimaryStrip({ children }: { readonly children: React.ReactNode }) {
-  return (
-    <div
-      data-slot="data-table-toolbar-primary"
-      className="flex min-w-0 flex-wrap items-center gap-2 [&>*]:max-w-full [&>*]:shrink-0 [&>*]:overflow-x-auto [&>*]:[scrollbar-width:none]"
-    >
-      {children}
-    </div>
-  );
+function readFilterableColumns<TData>(table: Table<TData>): readonly Column<TData>[] {
+  return table
+    .getAllColumns()
+    .filter((column) => column.getCanFilter() || column.columnDef.enableColumnFilter === true);
 }
 
-function DataTableFiltersSheet<TData>({
-  table,
-  columns,
-  filterGroups,
-  phoneFilters,
-  resultCount,
-  activeFilterCount,
-  children,
-}: {
-  readonly table: Table<TData>;
-  readonly columns: readonly Column<TData>[];
-  readonly filterGroups: readonly FilterGroup[];
-  readonly phoneFilters: React.ReactNode;
-  readonly resultCount: number | undefined;
-  readonly activeFilterCount: number;
-  readonly children: React.ReactNode;
-}) {
-  const t = useDataTableCopy();
-  const hasActions = React.Children.count(children) > 0;
-  const hasControls =
-    hasActions ||
-    filterGroups.length > 0 ||
-    isRendered(phoneFilters) ||
-    columns.some((column) => column.columnDef.meta?.variant !== undefined);
-  if (!hasControls) return null;
-
-  return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          aria-label={activeFilterCount > 0 ? t("dataTable.action.filtersApplied", {}, activeFilterCount) : undefined}
-        >
-          <ListFilter aria-hidden="true" />
-          {t("dataTable.action.filters")}
-          {activeFilterCount > 0 ? (
-            <Badge
-              variant="secondary"
-              className="h-[18.24px] rounded-[3.2px] px-[5.12px] font-mono font-normal text-[10.4px]"
-            >
-              <FormattedInteger value={activeFilterCount} />
-            </Badge>
-          ) : null}
-        </Button>
-      </SheetTrigger>
-      <SheetContent side="bottom" aria-describedby={undefined} className="max-h-[85dvh] gap-0">
-        <SheetHeader>
-          <SheetTitle>{t("dataTable.filter.heading.active")}</SheetTitle>
-        </SheetHeader>
-        <div
-          data-slot="data-table-filters-sheet"
-          className="flex min-h-0 flex-col items-start gap-3 overflow-y-auto px-4 pb-1"
-        >
-          {filterGroups.map((group) => (
-            <FilterGroupToggles key={group.id} group={group} />
-          ))}
-          {phoneFilters}
-          <div className="flex w-full flex-wrap items-center gap-2 empty:hidden">
-            <DataTableToolbarFilters table={table} columns={columns} />
-          </div>
-          {hasActions ? <div className="flex w-full min-w-0 flex-wrap items-center gap-2">{children}</div> : null}
-        </div>
-        <SheetFooter>
-          <SheetClose asChild>
-            <Button type="button">
-              {resultCount === undefined
-                ? t("dataTable.action.showResults")
-                : t("dataTable.action.showCountResults", {}, resultCount)}
-            </Button>
-          </SheetClose>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-function DataTableToolbarFilters<TData>({
-  table,
-  columns,
-}: {
-  readonly table: Table<TData>;
-  readonly columns: readonly Column<TData>[];
-}) {
-  const t = useDataTableCopy();
-  return (
-    <>
-      {columns.map((column) => (
-        <DataTableToolbarFilter key={column.id} column={column} />
-      ))}
-      {hasClearableColumnFilters(table) && (
-        <Button
-          type="button"
-          aria-label={t("dataTable.action.resetFilters")}
-          variant="outline"
-          size="sm"
-          className="border-input border-dashed"
-          onClick={() => {
-            clearClearableColumnFilters(table);
-          }}
-        >
-          <X />
-          {t("dataTable.action.reset")}
-        </Button>
-      )}
-    </>
-  );
-}
-
-function isRendered(node: React.ReactNode): boolean {
-  return node !== undefined && node !== null && typeof node !== "boolean";
-}
-
-function DataTablePhoneToolbarControls<TData>({
-  table,
-  columns,
-  search,
-  filterGroups,
-  chipGroups,
-  phoneFilters,
-  phonePrimary,
-  leading,
-  trailing,
-  resultCount,
-  activeFilterCount,
-  children,
-}: {
-  table: Table<TData>;
-  columns: readonly Column<TData>[];
-  search: React.ReactNode;
-  filterGroups: readonly FilterGroup[];
-  chipGroups: readonly FilterGroup[];
-  phoneFilters: React.ReactNode;
-  phonePrimary: React.ReactNode;
-  leading: React.ReactNode;
-  trailing: React.ReactNode;
-  resultCount: number | undefined;
-  activeFilterCount: number | undefined;
-  children: React.ReactNode;
-}) {
-  const hasPrimary = [leading, phonePrimary, trailing].some(isRendered);
-  return (
-    <>
-      {hasPrimary ? (
-        <DataTablePrimaryStrip>
-          {phonePrimary}
-          {leading}
-          {trailing}
-        </DataTablePrimaryStrip>
-      ) : null}
-      <div className="flex min-w-0 items-center gap-2 empty:hidden">
-        {isRendered(search) ? (
-          <div data-slot="data-table-toolbar-search" className="flex min-w-0 flex-1 items-center">
-            {search}
-          </div>
-        ) : null}
-        <DataTableFiltersSheet
-          table={table}
-          columns={columns}
-          filterGroups={filterGroups}
-          phoneFilters={phoneFilters}
-          resultCount={resultCount}
-          activeFilterCount={
-            activeFilterCount ??
-            countClearableColumnFilters(table) + countAppliedFilterValues([...filterGroups, ...chipGroups])
-          }
-        >
-          {children}
-        </DataTableFiltersSheet>
-      </div>
-    </>
-  );
+function clearEachGroup(groups: readonly FilterGroup[]): void {
+  for (const group of groups) {
+    if (group.selected.length > 0) group.onSelectedChange([]);
+  }
 }

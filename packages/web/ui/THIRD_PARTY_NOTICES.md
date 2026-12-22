@@ -11,7 +11,7 @@ Data-table registry components and related helpers adapted in `src/data-table/`.
 
 ## shadcn/ui
 
-Generated and adapted UI components, including the combobox in `src/forms/components/ui/`.
+Generated and adapted UI components, including `Combobox` and `InputOTP` in `src/forms/components/ui/`.
 
 [Source repository](https://github.com/shadcn-ui/ui) · [Upstream MIT notice](https://github.com/shadcn-ui/ui/blob/f50887ae68d0fdcbfbe86b57be08af94a4c88a68/LICENSE.md) · [Notice included in this package](./third-party-licenses/shadcn-ui.txt)
 

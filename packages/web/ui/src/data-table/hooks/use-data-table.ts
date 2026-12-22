@@ -1,5 +1,5 @@
 import {
-  type ColumnFiltersState,
+  type ColumnDef,
   functionalUpdate,
   getCoreRowModel,
   getFacetedMinMaxValues,
@@ -18,10 +18,12 @@ import {
 } from "@tanstack/react-table";
 import * as React from "react";
 
-import { toColumnFilters, toUrlFilters } from "../lib/column-filters.js";
-import { type DataTableState, DEFAULT_PER_PAGE, defaultDataTableState } from "../lib/data-table-search-params.js";
-import type { ExtendedColumnFilter, ExtendedColumnSort, FilterVariant, JoinOperator } from "../lib/data-table-types.js";
+import { useDataTableConfig } from "../config/data-table-config-provider.js";
+import { type DataTableState, defaultDataTableState } from "../lib/data-table-search-params.js";
+import type { ExtendedColumnSort } from "../lib/data-table-types.js";
 import { parseSortingState } from "../lib/parsers.js";
+import { prepareColumns } from "../lib/prepare-columns.js";
+import { useColumnFilterState } from "./use-column-filter-state.js";
 import { useReaderColumnLayout } from "./use-reader-column-layout.js";
 
 type DataTableInitialState<TData> = Omit<Partial<TableState>, "sorting"> & {
@@ -53,11 +55,29 @@ type UseDataTableProps<TData> = Omit<
     state?: DataTableState;
     onStateChange?: (next: DataTableState) => void;
     /**
-     * Names this table so the columns a reader hides are remembered on this
-     * device (`localStorage`). Unique per table, stable across releases.
-     * Omit it and the choice lasts for this visit only.
+     * Names this table so the columns a reader hides, and the widths they drag
+     * columns to, are remembered on this device (`localStorage`). Unique per
+     * table, stable across releases. Omit it and the choices last for this
+     * visit only.
      */
     tableId?: string;
+    /**
+     * What this table's `localStorage` keys start with, when it differs from
+     * the `storageKeyPrefix` its `DataTableConfigProvider` sets.
+     */
+    storageKeyPrefix?: string;
+    /**
+     * Rows per page this table opens on while it keeps its own state, when it
+     * differs from its `DataTableConfigProvider`. A table controlled through
+     * `state` opens on that state's `perPage`, and
+     * `initialState.pagination.pageSize` wins over both.
+     */
+    defaultPageSize?: number;
+    /**
+     * Place column filter popovers inside `DataTableColumnHeader` instead of
+     * rendering desktop toolbar filter pills.
+     */
+    filterInHeader?: boolean;
   };
 
 /**
@@ -70,6 +90,10 @@ type UseDataTableProps<TData> = Omit<
  * No column is ever hidden for lack of width. The identifying (first) column
  * is pinned left and an `actions` column right, the rest scroll sideways, and
  * only the reader hides columns — through the toolbar's Columns menu.
+ *
+ * On wide screens the reader may drag a column edge to resize it (see
+ * `DataTableResizeHandle`); the selection, actions, and `"fit"` columns keep
+ * their width.
  */
 export function useDataTable<TData>(props: UseDataTableProps<TData>) {
   const {
@@ -79,97 +103,44 @@ export function useDataTable<TData>(props: UseDataTableProps<TData>) {
     onStateChange: onStateChangeProp,
     enableRowSelection = false,
     tableId,
+    storageKeyPrefix,
+    defaultPageSize,
+    filterInHeader = false,
     columns: callerColumns,
     ...tableProps
   } = props;
+  const config = useDataTableConfig();
 
-  const { columns, defaultPinning, columnVisibility, onColumnVisibilityChange } = useReaderColumnLayout({
-    callerColumns,
+  const preparedColumns = React.useMemo(
+    () => prepareColumns(callerColumns, { filterInHeader }),
+    [callerColumns, filterInHeader],
+  );
+  const { columns, defaultPinning, ...columnLayout } = useReaderColumnLayout({
+    callerColumns: preparedColumns,
     initialVisibility: initialState?.columnVisibility,
+    initialPinning: initialState?.columnPinning,
     tableId,
+    storageKeyPrefix: storageKeyPrefix ?? config.storageKeyPrefix,
   });
 
-  const [localState, setLocalState] = React.useState<DataTableState>(() => toInitialState(initialState));
+  const [localState, setLocalState] = React.useState<DataTableState>(() =>
+    toInitialState(initialState, defaultPageSize ?? config.defaultPageSize),
+  );
   const state = stateProp ?? localState;
   const onStateChange = onStateChangeProp ?? setLocalState;
 
-  const columnVariants = React.useMemo(
-    () =>
-      new Map(columns.flatMap((column) => (column.id ? [[column.id, column.meta?.variant ?? "text"] as const] : []))),
-    [columns],
-  );
-  const columnIds = React.useMemo(() => new Set(columnVariants.keys()), [columnVariants]);
-
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>(initialState?.rowSelection ?? {});
   const pinnedInitialState = React.useMemo(
-    () => ({
-      ...initialState,
-      columnPinning: initialState?.columnPinning ?? defaultPinning,
-    }),
+    () => ({ ...initialState, columnPinning: defaultPinning }),
     [initialState, defaultPinning],
   );
-
-  const pagination = React.useMemo<PaginationState>(
-    () => ({ pageIndex: state.page - 1, pageSize: state.perPage }),
-    [state.page, state.perPage],
-  );
-
-  const sorting = React.useMemo(() => parseSortingState<TData>(state.sort, columnIds), [state.sort, columnIds]);
-
-  const filters = React.useMemo(
-    () => toColumnFilters<TData>(state.filters, columnVariants),
-    [state.filters, columnVariants],
-  );
-
-  const columnFilters = React.useMemo<ColumnFiltersState>(
-    () => filters.map((filter) => ({ id: filter.id, value: filter.value })),
-    [filters],
-  );
-
-  const onPaginationChange = React.useCallback(
-    (updaterOrValue: Updater<PaginationState>) => {
-      const next = functionalUpdate(updaterOrValue, pagination);
-      onStateChange({
-        ...state,
-        page: next.pageIndex + 1,
-        perPage: next.pageSize,
-      });
-    },
-    [pagination, state, onStateChange],
-  );
-
-  const onSortingChange = React.useCallback(
-    (updaterOrValue: Updater<SortingState>) => {
-      const next = functionalUpdate(updaterOrValue, sorting);
-      onStateChange({
-        ...state,
-        sort: next.map((sort) => ({ id: sort.id, desc: sort.desc })),
-      });
-    },
-    [sorting, state, onStateChange],
-  );
-
-  const onFiltersChange = React.useCallback(
-    (next: ExtendedColumnFilter<TData>[]) => {
-      onStateChange({ ...state, filters: toUrlFilters(next, columnVariants) });
-    },
-    [state, onStateChange, columnVariants],
-  );
-
-  const onJoinOperatorChange = React.useCallback(
-    (joinOperator: JoinOperator) => {
-      onStateChange({ ...state, joinOperator });
-    },
-    [state, onStateChange],
-  );
-
-  const onColumnFiltersChange = React.useCallback(
-    (updaterOrValue: Updater<ColumnFiltersState>) => {
-      const next = functionalUpdate(updaterOrValue, columnFilters);
-      onFiltersChange(mergeColumnFilters(next, filters, columnVariants));
-    },
-    [columnFilters, filters, columnVariants, onFiltersChange],
-  );
+  const { pagination, onPaginationChange } = usePaginationState(state, onStateChange);
+  const { sorting, onSortingChange } = useSortingState<TData>(columns, state, onStateChange);
+  const { columnFilters, onColumnFiltersChange, dataTableFilterState } = useColumnFilterState({
+    columns,
+    state,
+    onStateChange,
+  });
 
   const table = useReactTable({
     ...tableProps,
@@ -179,17 +150,24 @@ export function useDataTable<TData>(props: UseDataTableProps<TData>) {
     state: {
       pagination,
       sorting,
-      columnVisibility,
+      columnPinning: columnLayout.columnPinning,
+      columnVisibility: columnLayout.columnVisibility,
+      columnSizing: columnLayout.columnSizing,
       rowSelection,
       columnFilters,
     },
     defaultColumn: { ...tableProps.defaultColumn, enableColumnFilter: false },
     enableRowSelection,
+    enableColumnPinning: true,
+    enableColumnResizing: true,
+    columnResizeMode: "onChange",
     onRowSelectionChange: setRowSelection,
     onPaginationChange,
     onSortingChange,
     onColumnFiltersChange,
-    onColumnVisibilityChange,
+    onColumnPinningChange: columnLayout.onColumnPinningChange,
+    onColumnVisibilityChange: columnLayout.onColumnVisibilityChange,
+    onColumnSizingChange: columnLayout.onColumnSizingChange,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
@@ -200,66 +178,56 @@ export function useDataTable<TData>(props: UseDataTableProps<TData>) {
     manualPagination: true,
     manualSorting: true,
     manualFiltering: true,
-    meta: {
-      ...tableProps.meta,
-      dataTableFilterState: {
-        filters,
-        onFiltersChange,
-        joinOperator: state.joinOperator,
-        onJoinOperatorChange,
-      },
-    },
+    meta: { ...tableProps.meta, filterInHeader, dataTableFilterState },
   });
 
   return React.useMemo(() => ({ table, state }), [table, state]);
 }
 
-function toInitialState<TData>(initialState?: DataTableInitialState<TData>): DataTableState {
+function usePaginationState(state: DataTableState, onStateChange: (next: DataTableState) => void) {
+  const pagination = React.useMemo<PaginationState>(
+    () => ({ pageIndex: state.page - 1, pageSize: state.perPage }),
+    [state.page, state.perPage],
+  );
+
+  const onPaginationChange = React.useCallback(
+    (updaterOrValue: Updater<PaginationState>) => {
+      const next = functionalUpdate(updaterOrValue, pagination);
+      onStateChange({ ...state, page: next.pageIndex + 1, perPage: next.pageSize });
+    },
+    [pagination, state, onStateChange],
+  );
+
+  return { pagination, onPaginationChange };
+}
+
+function useSortingState<TData>(
+  columns: readonly ColumnDef<TData>[],
+  state: DataTableState,
+  onStateChange: (next: DataTableState) => void,
+) {
+  const columnIds = React.useMemo(() => new Set(columns.flatMap(({ id }) => (id ? [id] : []))), [columns]);
+  const sorting = React.useMemo(() => parseSortingState<TData>(state.sort, columnIds), [state.sort, columnIds]);
+
+  const onSortingChange = React.useCallback(
+    (updaterOrValue: Updater<SortingState>) => {
+      const next = functionalUpdate(updaterOrValue, sorting);
+      onStateChange({ ...state, sort: next.map((sort) => ({ id: sort.id, desc: sort.desc })) });
+    },
+    [sorting, state, onStateChange],
+  );
+
+  return { sorting, onSortingChange };
+}
+
+function toInitialState<TData>(
+  initialState: DataTableInitialState<TData> | undefined,
+  defaultPageSize: number,
+): DataTableState {
   return {
     ...defaultDataTableState,
     page: (initialState?.pagination?.pageIndex ?? 0) + 1,
-    perPage: initialState?.pagination?.pageSize ?? DEFAULT_PER_PAGE,
+    perPage: initialState?.pagination?.pageSize ?? defaultPageSize,
     sort: initialState?.sorting?.map((sort) => ({ ...sort })) ?? [],
   };
-}
-
-/**
- * Fold TanStack's `{ id, value }` column filters back into the richer filter
- * items the table works in, keeping the operator each filter already had —
- * the toolbar controls change values, never operators.
- */
-function mergeColumnFilters<TData>(
-  columnFilters: ColumnFiltersState,
-  previous: ExtendedColumnFilter<TData>[],
-  columnVariants: ReadonlyMap<string, FilterVariant>,
-): ExtendedColumnFilter<TData>[] {
-  const previousById = new Map<string, ExtendedColumnFilter<TData>>(previous.map((filter) => [filter.id, filter]));
-
-  return toColumnFilters<TData>(
-    columnFilters.flatMap((columnFilter) => {
-      const value = toFilterValue(columnFilter.value);
-      if (value === undefined) return [];
-
-      return [
-        {
-          id: columnFilter.id,
-          operator: previousById.get(columnFilter.id)?.operator,
-          value,
-        },
-      ];
-    }),
-    columnVariants,
-  );
-}
-
-function toFilterValue(value: unknown): string | string[] | undefined {
-  if (typeof value === "string") return value;
-  if (typeof value === "number") return value.toString();
-  if (!Array.isArray(value)) return undefined;
-
-  return value.flatMap((item) => {
-    if (typeof item === "string") return item;
-    if (typeof item === "number") return item.toString();
-    return [];
-  });
 }

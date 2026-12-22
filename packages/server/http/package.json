@@ -18,6 +18,10 @@
       "types": "./dist/protocol-mounts/index.d.ts",
       "default": "./dist/protocol-mounts/index.js"
     },
+    "./mcp-stdio": {
+      "types": "./dist/mcp-stdio/index.d.ts",
+      "default": "./dist/mcp-stdio/index.js"
+    },
     "./health": {
       "types": "./dist/health/index.d.ts",
       "default": "./dist/health/index.js"

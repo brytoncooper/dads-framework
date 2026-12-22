@@ -1,4 +1,5 @@
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { definePlugin, defineService, type AuditSettings } from "@dads-framework/core/plugin";
 
@@ -50,7 +51,14 @@ export function createAuditPlugin(options: AuditPluginOptions) {
       },
       migrations: [
         {
-          directory: fileURLToPath(new URL("../../src/lib/database/migrations/", import.meta.url)),
+          directory: fileURLToPath(
+            new URL(
+              "../../src/lib/database/migrations/",
+              typeof import.meta.url === "string" && import.meta.url.length > 0
+                ? import.meta.url
+                : pathToFileURL(resolve("index.js")).href,
+            ),
+          ),
         },
       ],
     },

@@ -1,10 +1,17 @@
+/**
+ * What: the table's URL params read and write one compact view; a host whose
+ * tables open on another page size gets a schema and middleware that agree.
+ * Why: a bare URL must mean the default view, whatever the host's default is.
+ */
 import { describe, expect, it } from "vitest";
 
 import {
   compactDataTableSearchParams,
+  createDataTableSearch,
   dataTableSearchSchema,
   type DataTableState,
   defaultDataTableState,
+  toApiFilterParams,
   toDataTableSearchParams,
 } from "./data-table-search-params.js";
 
@@ -189,5 +196,54 @@ describe("compactDataTableSearchParams", () => {
     });
 
     expect(toQueryString(compacted)).toBe("?view=grid");
+  });
+});
+
+describe("createDataTableSearch", () => {
+  const search = createDataTableSearch({ defaultPageSize: 50 });
+
+  function writeUrl(state: DataTableState): string {
+    return toQueryString(
+      search.middlewares.reduce((current, middleware) => middleware({ search: current, next: () => current }), state),
+    );
+  }
+
+  it("reads a bare or mangled URL as the host's page size, and Dads' own as 25", () => {
+    expect(search.schema.parse({})).toEqual(search.defaultState);
+    expect(search.defaultState).toEqual(stateWith({ perPage: 50 }));
+    expect(search.schema.parse({ perPage: "nonsense" }).perPage).toBe(50);
+    expect(dataTableSearchSchema.parse({}).perPage).toBe(25);
+  });
+
+  it("leaves the host's page size out of the URL and writes any other", () => {
+    expect(writeUrl(search.defaultState)).toBe("");
+    expect(writeUrl(stateWith({ perPage: 25 }))).toBe("?perPage=25");
+  });
+
+  it("round-trips a page size that is only the default elsewhere", () => {
+    const state = stateWith({ perPage: 25, page: 3 });
+
+    expect(search.schema.parse(toDataTableSearchParams(state, 50))).toEqual(state);
+  });
+});
+
+describe("toApiFilterParams", () => {
+  it("sends nothing without a filter, whatever the join operator", () => {
+    expect(toApiFilterParams(defaultDataTableState)).toEqual({});
+    expect(toApiFilterParams(stateWith({ joinOperator: "or" }))).toEqual({});
+  });
+
+  it("sends the filters in the URL's own compact spelling", () => {
+    const state = stateWith({ filters: [nameFilter, { id: "status", value: ["ACTIVE", "ARCHIVED"] }] });
+
+    expect(toApiFilterParams(state)).toEqual({ filters: "name.feeds*status.ACTIVE,ARCHIVED" });
+    expect(toApiFilterParams(state).filters).toBe(toDataTableSearchParams(state).filters);
+  });
+
+  it("names the join operator only when it is not the default", () => {
+    expect(toApiFilterParams(stateWith({ filters: [nameFilter], joinOperator: "or" }))).toEqual({
+      filters: "name.feeds",
+      joinOperator: "or",
+    });
   });
 });

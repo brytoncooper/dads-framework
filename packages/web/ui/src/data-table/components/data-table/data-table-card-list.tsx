@@ -32,7 +32,7 @@ export function DataTableCardList<TData>({
   rowGroupOf,
 }: {
   readonly table: TanstackTable<TData>;
-  readonly rowGroupOf?: DataTableRowGroupOf<TData>;
+  readonly rowGroupOf: DataTableRowGroupOf<TData> | undefined;
 }) {
   return (
     <ul data-slot="data-table-cards" className="flex flex-col gap-2">

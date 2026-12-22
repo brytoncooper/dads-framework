@@ -4,8 +4,10 @@ import {
   DayPicker,
   type ClassNames,
   type CustomComponents,
+  type DateRange,
   type Formatters,
   type PropsBase,
+  type PropsRange,
   type PropsSingle,
 } from "@daypicker/react";
 import { ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon } from "lucide-react";
@@ -52,6 +54,8 @@ export const calendarClassNames = {
   week_number: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground",
 } satisfies Partial<ClassNames>;
 
+export type { DateRange };
+
 export type CalendarProps = Omit<
   PropsBase & PropsSingle,
   "mode" | "required" | "className" | "classNames" | "components" | "formatters"
@@ -85,6 +89,39 @@ export function Calendar({
   );
 }
 
+export type RangeCalendarProps = Omit<
+  PropsBase & PropsRange,
+  "mode" | "required" | "className" | "classNames" | "components" | "formatters"
+> & {
+  readonly className?: string;
+  readonly classNames?: Partial<ClassNames>;
+  readonly components?: Partial<CustomComponents>;
+  readonly formatters?: Partial<Formatters>;
+};
+
+export function RangeCalendar({
+  className,
+  classNames,
+  components,
+  formatters,
+  showOutsideDays = true,
+  ...props
+}: RangeCalendarProps): React.ReactElement {
+  return (
+    <DayPicker
+      {...props}
+      mode="range"
+      required={false}
+      showOutsideDays={showOutsideDays}
+      className={cn("w-fit p-3 [--cell-size:--spacing(8)]", className)}
+      classNames={mergeClassNames(classNames)}
+      components={{ Chevron: CalendarChevron, ...components }}
+      {...(formatters === undefined ? {} : { formatters })}
+      data-slot="calendar"
+    />
+  );
+}
+
 function mergeClassNames(classNames: Partial<ClassNames> = {}): Partial<ClassNames> {
   return {
     ...calendarClassNames,
@@ -97,12 +134,16 @@ function mergeClassNames(classNames: Partial<ClassNames> = {}): Partial<ClassNam
     dropdown: cn(calendarClassNames.dropdown, classNames.dropdown),
     dropdown_root: cn(calendarClassNames.dropdown_root, classNames.dropdown_root),
     dropdowns: cn(calendarClassNames.dropdowns, classNames.dropdowns),
+    hidden: cn(calendarClassNames.hidden, classNames.hidden),
     month: cn(calendarClassNames.month, classNames.month),
     month_caption: cn(calendarClassNames.month_caption, classNames.month_caption),
     month_grid: cn(calendarClassNames.month_grid, classNames.month_grid),
     months: cn(calendarClassNames.months, classNames.months),
     nav: cn(calendarClassNames.nav, classNames.nav),
     outside: cn(calendarClassNames.outside, classNames.outside),
+    range_end: cn(calendarClassNames.range_end, classNames.range_end),
+    range_middle: cn(calendarClassNames.range_middle, classNames.range_middle),
+    range_start: cn(calendarClassNames.range_start, classNames.range_start),
     today: cn(calendarClassNames.today, classNames.today),
     week: cn(calendarClassNames.week, classNames.week),
     weekday: cn(calendarClassNames.weekday, classNames.weekday),

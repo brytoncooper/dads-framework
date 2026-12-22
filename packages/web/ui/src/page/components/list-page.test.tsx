@@ -32,6 +32,20 @@ describe("list-page composition", () => {
     expect(shell.className).toContain("feature-page");
   });
 
+  it("takes a viewport-bounded height and keeps its padding when its table fills the viewport", () => {
+    render(
+      <ListPageShell aria-label="Orders">
+        <div data-fills-viewport="">Orders table</div>
+      </ListPageShell>,
+    );
+
+    const classes = screen.getByLabelText("Orders").className.split(/\s+/);
+    expect(classes).toContain("has-[[data-fills-viewport]]:min-h-0");
+    expect(classes).toContain("has-[[data-fills-viewport]]:overflow-y-auto");
+    expect(classes).toContain("has-[[data-fills-viewport]]:p-4");
+    expect(classes).toContain("md:has-[[data-fills-viewport]]:p-6");
+  });
+
   it("stacks a page heading and feature-owned actions at narrow widths", () => {
     render(
       <ListPageHeader title="Products" description="Materials this organization recognizes.">
@@ -52,6 +66,7 @@ describe("list-page composition", () => {
     expect(heading.className).toContain("text-3xl");
     expect(heading.className).toContain("font-semibold");
     expect(header?.getAttribute("data-slot")).toBe("list-page-header");
+    expect(header?.className).toContain("shrink-0");
     expect(header?.className).toContain("flex-col");
     expect(header?.className).toContain("sm:flex-row");
     expect(header?.className).toContain("sm:items-start");

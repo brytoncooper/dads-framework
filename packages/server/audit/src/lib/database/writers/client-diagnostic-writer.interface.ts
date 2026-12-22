@@ -1,3 +1,4 @@
+import type { PruneBatchOptions } from "./delete-in-batches.js";
 import type { clientDiagnosticEvents } from "../generated-tables/client-diagnostic-events.tables.js";
 
 /**
@@ -37,5 +38,5 @@ export abstract class ClientDiagnosticWriter {
    * The table is allowlisted out of the `audit_record` trigger, so this
    * produces no `audit_log` row.
    */
-  abstract deleteRecordedBefore(cutoff: Date): Promise<number>;
+  abstract deleteRecordedBefore(cutoff: Date, options?: PruneBatchOptions): Promise<number>;
 }

@@ -1,18 +1,20 @@
 import * as React from "react";
 
 import { FormattedInteger } from "../../copy/index.js";
-import { cn } from "../../elements/index.js";
+import { badgeVariants, cn } from "../../elements/index.js";
 
 /**
  * One view of a list, such as "Open" or "All". `count` is the caller's number
  * for a work-queue view (usually `meta.total` of a `perPage=1` query); leave it
  * out for views that are not queues and nothing is shown. `countTone: "critical"`
- * tints the badge destructive, active or not, for a queue that needs attention
+ * shows the badge as white with red text, active or not, for a queue that needs attention
  * (such as unscheduled drafts); leave it out for the default muted/primary badge.
  */
 export type ListView<TValue extends string> = {
   readonly value: TValue;
   readonly label: string;
+  /** A small decorative icon before the label. */
+  readonly icon?: React.ReactNode;
   readonly count?: number;
   readonly countTone?: "critical";
 };
@@ -76,7 +78,7 @@ export function ListViewTabs<TValue extends string>({
       aria-orientation="horizontal"
       data-slot="list-view-tabs"
       className={cn(
-        "flex min-w-0 gap-0.5 overflow-x-auto border-b border-border [scrollbar-width:none] max-md:pr-10 max-md:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)]",
+        "flex min-w-0 shrink-0 gap-0.5 overflow-x-auto border-b border-border [scrollbar-width:none] max-md:pr-10 max-md:[mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)]",
         className,
       )}
     >
@@ -108,6 +110,11 @@ export function ListViewTabs<TValue extends string>({
               onKeyDown(event, view.value);
             }}
           >
+            {view.icon ? (
+              <span aria-hidden="true" className="[&>svg]:size-4 [&>svg]:shrink-0">
+                {view.icon}
+              </span>
+            ) : null}
             {view.label}
             {view.count === undefined ? null : (
               <>
@@ -117,7 +124,8 @@ export function ListViewTabs<TValue extends string>({
                   className={cn(
                     "rounded-full bg-muted px-1.5 text-xs font-medium text-foreground tabular-nums",
                     isActive && "bg-primary/10 text-link",
-                    view.countTone === "critical" && "bg-destructive/10 text-destructive",
+                    view.countTone === "critical" &&
+                      cn(badgeVariants({ variant: "outline" }), "bg-card px-1.5 py-0 text-destructive"),
                   )}
                 >
                   <FormattedInteger value={view.count} />

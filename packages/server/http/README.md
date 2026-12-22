@@ -89,6 +89,11 @@ Handlers may be sync or async — the return type is `X | Promise<X>` and the
 kit awaits either, so you only write `async` when you `await` inside (and
 forgetting it there is a compile error, not a runtime bug).
 
+A typed handler also receives `headers`: the request's headers, read-only,
+under lowercase names. Values are unvalidated input, a string or a string
+array, so parse one before you trust it. Raw, SSE and WebSocket handlers read
+the same headers from `request.headers`.
+
 ### Mounting a standalone operation contract
 
 Every verb helper also accepts `operation` from `@dads-framework/core/contract`
@@ -159,6 +164,42 @@ through `registerRoutes({ machineCredentials })[name]` instead of sessions;
 a missing resolver or a public route throws `HttpWiringError` at registration.
 Capabilities grow by need — each lands with an engine and tests in the kit.
 
+`whileImpersonating: "refused"` answers a POST, PUT, PATCH or DELETE with 403
+`IMPERSONATION_REFUSED`, before its handler runs, while a staff member is
+signed in as the user. Reads always run, and SSE and WebSocket routes count as
+reads. Every rung accepts it; `"allowed"` exempts a route under a refusing group
+or app, and unset everywhere means allowed.
+
+`audience: "platform-staff"` (route or group only; the app rung throws) admits
+only callers in that audience. Any string names an audience, and an array
+admits a caller in any one of them. Everyone else gets the 404 a failed
+permission check gives, and an anonymous caller gets 401. An audience narrows
+`access` and never replaces it, so a public route that declares one throws
+`HttpWiringError` at registration.
+
+Both read what `SubjectResolver.resolveWithMethod` reports about the caller. A
+resolver that implements only `resolve` reports neither fact, so nobody is
+impersonated and nobody is in an audience.
+
+```ts
+import type { SubjectResolver } from "@dads-framework/http";
+
+const subjects: SubjectResolver = {
+  resolve: () => Promise.resolve(null),
+  resolveWithMethod: () =>
+    Promise.resolve({
+      subject: { type: "user", id: "user-1" }, // access is decided as this user
+      method: "session-cookie",
+      impersonation: { actorUserId: "staff-9", impersonationId: "imp-42", reason: "Ticket 17" },
+      audiences: ["platform-staff"],
+    }),
+};
+```
+
+During an impersonation the audit actor is the staff member, with
+`onBehalfOfUserId`, `impersonationId` and `reason` filled in. An
+`auditActorForSubject` mapper that sets `impersonationId` itself is left alone.
+
 The kit does the rest: parses `params`/`query`/`body` (bad input → 400 with
 field issues), runs your handler, parses the return through `response`
 (drift → loud 500), and wraps it in the `{ data }` envelope. You never
@@ -197,6 +238,18 @@ response drift / wiring bugs → masked 500 (logged loud), handler past its
 deadline → 503 `HANDLER_TIMEOUT`. Unknown errors are always masked — no
 internals in bodies, correlation id included.
 
+Two Postgres errors answer 503, because the same request can succeed later. The
+kit finds the SQLSTATE on the error or up to ten `cause` links below it. The
+body carries a fixed message and the request id, never the driver's text, and
+the error is still logged and reported.
+
+| SQLSTATE | Raised when                                   | Code              |
+| -------- | --------------------------------------------- | ----------------- |
+| `57014`  | A statement timeout or cancel ended the query | `QUERY_TIMED_OUT` |
+| `55P03`  | A lock was not available in time              | `RESOURCE_BUSY`   |
+
+A typed error keeps its own answer even when one of these caused it.
+
 ## Process discipline (defaults you can raise, never disable)
 
 `createHttpApp` sets: body limit 1 MiB, request/connection/keep-alive
@@ -207,12 +260,21 @@ echoed), credential-redacting pino, CORS for trusted origins. Every typed
 route runs under a hard handler deadline — a hung handler answers 503 and
 frees its socket; its orphaned promise drains into the log.
 
+Closing the app sends 1001 to every open WebSocket. An upgraded connection
+still open after `webSocketCloseGraceMs` (default 2 seconds) is destroyed,
+including one that was refused or is still in its handler, so a peer that never
+hangs up cannot hold a deploy. `startHttpHost` accepts the same option.
+
 Given a `requestLog` lookup and an `apiRelease` stamp, `createHttpApp` also
 captures one `request_log` row per answer from an `onResponse` hook — routes,
 404s, the 426 gate, 429s, error-handler responses, and protocol mounts alike.
 Nothing per route: it is a pipeline universal, successful reads are skipped,
 and capture can never change a response. What is stored, and for how long:
 observability.
+
+A record carries `onBehalfOfUserId`, `supportSessionId` and `impersonationId`
+when the audit actor has them, and omits each one it does not. A sink decides
+which fields it stores.
 
 ## Testing
 
@@ -257,12 +319,14 @@ an arbitrary schema) — `res.json()` is `any` and defeats the type walls.
 - `lib/route/` — authoring: one file per verb, `route-group`, `access`, `capabilities`, `define-raw-route`, `sse-route`, and `route-definition` (parse → handler → parse).
 - `lib/create-http-app.ts` — builds the Fastify instance (logger, CORS, timeouts, request-id, trustedProxyHops).
 - `lib/host/` — `startHttpHost` composes `createHttpApp`, protocol mounts, typed routes, optional health probes under `apiPrefix` (default `"/api"`), `onClose` cleanup, and startup rollback on failure.
-- `lib/request-pipeline/` — `register-routes` (enforce → run under deadline → envelope), `enforce-access`, `with-deadline`, `error-handler`, `envelope`, `rate-limit`, `request-id`.
+- `lib/request-pipeline/` — `register-routes` (enforce → run under deadline → envelope), `enforce-access`, `enforce-audience`, `while-impersonating`, `with-deadline`, `error-handler`, `envelope`, `rate-limit`, `request-id`.
 - `lib/openapi/` — the generated document. The kit knows how to convert a route table, never which domains exist: nothing here imports a domain contract lib (`@dads-framework/core/contract` is the kit's own vocabulary). The parity golden test that pins the generated document against the committed artifact needs real domain schemas, so it lives with the composition root that already knows them.
 - `lib/request-log/` — the captured row: `request-record` (pure builder plus the header allowlist), `request-outcome` (what the pipeline learned and the response no longer shows), `capture-request-record` (the `onResponse` hook), `request-log-sink` (the seam `@dads-framework/audit` implements).
+- `lib/audience.ts` — the audience tag routes and MCP tool sets share.
 - `lib/http-errors.ts` — typed failures this library produces while running a route.
 - `src/channels/` — auth-checked SSE channel fan-out (`createChannelFanOut`, `InProcessChannelFanOut`, `createChannelStreamRoutes`).
 - `src/live-actions/` — audited operational actions (`defineLiveAction`, `LiveActionRegistry`, `redactActionInput`, `executeLiveAction`, `InMemoryLiveActionRunStore`, `createLiveActionRoutes`).
+- `src/mcp-stdio/` — `serveMcpStdio`, the MCP tools over stdin and stdout.
 - `src/testing/` — `buildTestApp`, `FakeChannelFanOut`, and typed inject-response helpers.
 
 ## Protocol mounts — someone else's wire spec
@@ -281,6 +345,46 @@ API can clear an authorization-consistency cookie on sign-out.
 ```ts
 await app.register(mountFetchHandler(auth), { prefix: "/api/auth" });
 ```
+
+## MCP tools over stdio
+
+Import `serveMcpStdio` from `@dads-framework/http/mcp-stdio` to serve the tool
+sets you pass to `createMcpEndpoint` to a local MCP client over stdin and
+stdout. It opens no port and loads no HTTP server. The process has no bearer
+token, so the entrypoint names the caller.
+
+Save this as `example.mts` and run
+`echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"greet","arguments":{"name":"Ada"}}}' | node --experimental-strip-types example.mts`.
+
+```ts
+import { defineMcpTool } from "@dads-framework/http";
+import { serveMcpStdio } from "@dads-framework/http/mcp-stdio";
+import { z } from "zod";
+
+const greet = defineMcpTool({
+  name: "greet",
+  title: "Greet",
+  description: "Greets someone by name.",
+  inputSchema: z.object({ name: z.string() }),
+  run: ({ name }) => Promise.resolve({ content: [{ type: "text", text: `Hello, ${name}` }] }),
+});
+
+await serveMcpStdio({
+  toolSets: [{ scope: "greetings", tools: [greet] }],
+  serverInfo: { name: "example", version: "1.0.0" },
+  maxResultBytes: 100_000,
+  caller: { subject: { type: "user", id: "user-1" } },
+});
+```
+
+It prints `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Hello, Ada"}]}}`.
+
+- Each message is one line of JSON. Stdout carries answers only, so send logs to stderr.
+- Requests run one at a time in arrival order. A slow tool delays everything behind it, a `ping` included.
+- A line that is not JSON, not JSON-RPC, a batch, or longer than `maxRequestBytes` (default 1 MiB) gets a JSON-RPC error, and the session continues.
+- `scopes` defaults to every tool set's scope. Pass a shorter list to withhold tools.
+- `input` and `output` default to `process.stdin` and `process.stdout`.
+- The promise resolves when the client closes stdin or stops reading stdout, after the request in flight. It never exits the process, so close your database and other resources after it.
 
 ## Liveness and readiness
 

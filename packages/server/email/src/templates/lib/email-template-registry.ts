@@ -1,12 +1,18 @@
 import { z } from "zod";
 import type { EmailBranding } from "./email-branding.js";
+import { createReactEmailDocumentRenderer } from "./email-document-renderer.js";
+import type { EmailTemplateRenderOptions } from "./email-render-options.js";
 import {
   EMAIL_TEMPLATE_DESCRIPTION_MIN_LENGTH,
   EMAIL_TEMPLATE_NAME_PATTERN,
   type AnyEmailTemplateDefinition,
   type EmailTemplateDefinition,
 } from "./email-template.js";
-import { renderEmailTemplate, type RenderedEmail } from "./render-email-template.js";
+import {
+  createEmailTemplateRenderer,
+  type EmailTemplateRenderer,
+  type RenderedEmail,
+} from "./render-email-template.js";
 
 /**
  * The collection of declared email templates. The composition root builds it at
@@ -45,7 +51,11 @@ export type RegisteredEmailTemplate = {
 export class EmailTemplateRegistry {
   private readonly templates = new Map<string, RegisteredEmailTemplate>();
 
-  constructor(private readonly branding?: EmailBranding) {}
+  private readonly render: EmailTemplateRenderer;
+
+  constructor(setup?: EmailBranding | EmailTemplateRenderOptions) {
+    this.render = createEmailTemplateRenderer(createReactEmailDocumentRenderer(), setup);
+  }
 
   register(definition: EmailTemplateDefinition<z.ZodType>): void {
     assertUsableName(definition);
@@ -67,7 +77,7 @@ export class EmailTemplateRegistry {
       renderSample: (sample) => {
         const props = definition.samples[sample];
         if (props === undefined) return undefined;
-        return renderEmailTemplate(definition, props, this.branding);
+        return this.render(definition, props);
       },
     });
   }
@@ -85,9 +95,9 @@ export class EmailTemplateRegistry {
 /** Builds the registry the composition root hands around. */
 export function createEmailTemplateRegistry(
   definitions: readonly AnyEmailTemplateDefinition[],
-  branding?: EmailBranding,
+  setup?: EmailBranding | EmailTemplateRenderOptions,
 ): EmailTemplateRegistry {
-  const registry = new EmailTemplateRegistry(branding);
+  const registry = new EmailTemplateRegistry(setup);
   for (const definition of definitions) registry.register(definition);
   return registry;
 }

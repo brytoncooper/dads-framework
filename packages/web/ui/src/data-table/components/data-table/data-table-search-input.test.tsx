@@ -51,25 +51,6 @@ describe("DataTableSearchInput", () => {
     expect(onCommit).toHaveBeenCalledWith("Cl");
   });
 
-  it("keeps the typed text while the URL still holds the old term", () => {
-    const onCommit = vi.fn();
-    const { rerender } = render(<DataTableSearchInput aria-label="Search" value="" onCommit={onCommit} />);
-
-    type("Cl");
-    settle();
-    type("Clear");
-    settle();
-    expect(searchBox().value).toBe("Clear");
-
-    // The router commits the first write late, after the reader typed on.
-    rerender(<DataTableSearchInput aria-label="Search" value="Cl" onCommit={onCommit} />);
-    expect(searchBox().value).toBe("Clear");
-
-    rerender(<DataTableSearchInput aria-label="Search" value="Clear" onCommit={onCommit} />);
-    expect(searchBox().value).toBe("Clear");
-    expect(onCommit.mock.calls).toEqual([["Cl"], ["Clear"]]);
-  });
-
   // TanStack Router never commits a navigation a newer one overtook, so an
   // overtaken write never arrives as `value`; the tests below model that.
   it("follows Reset after the router dropped an overtaken write", () => {
@@ -102,6 +83,20 @@ describe("DataTableSearchInput", () => {
     rerender(<DataTableSearchInput aria-label="Search" value="ab" onCommit={onCommit} />);
     expect(searchBox().value).toBe("ab");
 
+    rerender(<DataTableSearchInput aria-label="Search" value="" onCommit={onCommit} />);
+    expect(searchBox().value).toBe("");
+  });
+
+  it("follows Reset after a clear another navigation dropped", () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(<DataTableSearchInput aria-label="Search" value="foo" onCommit={onCommit} />);
+
+    // The clear is written, then a tab click drops it: `value` stays "foo".
+    type("");
+    type("x");
+    settle();
+    expect(onCommit.mock.calls).toEqual([[""], ["x"]]);
+    // "x" was dropped too; Reset writes "" from outside.
     rerender(<DataTableSearchInput aria-label="Search" value="" onCommit={onCommit} />);
     expect(searchBox().value).toBe("");
   });
@@ -144,23 +139,6 @@ describe("DataTableSearchInput", () => {
     // Back to "xy" from outside, long after: not an echo of the dropped write.
     rerender(<DataTableSearchInput aria-label="Search" value="xy" onCommit={onCommit} />);
     expect(searchBox().value).toBe("xy");
-  });
-
-  it("keeps both writes across a blur when their echoes arrive in order", () => {
-    const onCommit = vi.fn();
-    const { rerender } = render(<DataTableSearchInput aria-label="Search" value="" onCommit={onCommit} />);
-
-    type("a");
-    settle();
-    type("ab");
-    settle();
-    fireEvent.blur(searchBox());
-    rerender(<DataTableSearchInput aria-label="Search" value="a" onCommit={onCommit} />);
-    expect(searchBox().value).toBe("ab");
-
-    rerender(<DataTableSearchInput aria-label="Search" value="ab" onCommit={onCommit} />);
-    expect(searchBox().value).toBe("ab");
-    expect(onCommit.mock.calls).toEqual([["a"], ["ab"]]);
   });
 
   it("follows an outside value after Enter, and Enter's own echo does not move the box", () => {

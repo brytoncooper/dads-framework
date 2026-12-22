@@ -2,7 +2,8 @@ import { Heading } from "@react-email/components";
 import React from "react";
 import type { CSSProperties, ReactElement } from "react";
 
-import { emailTheme } from "../email-theme.js";
+import { useEmailTheme } from "../email-theme-context.js";
+import type { EmailTheme } from "../email-theme.js";
 
 /**
  * The one heading a message gets — its title, usually the subject again for
@@ -13,23 +14,26 @@ import { emailTheme } from "../email-theme.js";
  * out at one size in Gmail and another in Outlook unless the message says.
  */
 
-const headingStyle: CSSProperties = {
-  margin: "0 0 10px 0",
-  color: emailTheme.color.foreground,
-  fontFamily: emailTheme.font.sans,
-  fontSize: emailTheme.fontSize.heading,
-  lineHeight: "30px",
-  fontWeight: 600,
-  letterSpacing: "-0.015em",
-};
+function headingStyle({ color, font, fontSize }: EmailTheme): CSSProperties {
+  return {
+    margin: "0 0 10px 0",
+    color: color.foreground,
+    fontFamily: font.sans,
+    fontSize: fontSize.heading,
+    lineHeight: "30px",
+    fontWeight: 600,
+    letterSpacing: "-0.015em",
+  };
+}
 
 export type EmailHeadingProps = {
   readonly children: string;
 };
 
 export function EmailHeading({ children }: EmailHeadingProps): ReactElement {
+  const theme = useEmailTheme();
   return (
-    <Heading as="h1" style={headingStyle}>
+    <Heading as="h1" style={headingStyle(theme)}>
       {children}
     </Heading>
   );

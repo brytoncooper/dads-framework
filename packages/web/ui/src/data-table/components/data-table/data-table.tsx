@@ -8,14 +8,20 @@ import { useIsPhoneWidth } from "../../hooks/use-is-phone-width.js";
 import { clearClearableColumnFilters, hasClearableColumnFilters } from "../../lib/clearable-column-filters.js";
 import { type DataTableRowGroupOf } from "../../lib/row-groups.js";
 import { DataTableCardList } from "./data-table-card-list.js";
-import { DataTableHiddenColumnsNote } from "./data-table-hidden-columns-note.js";
-import { DataTablePagination } from "./data-table-pagination.js";
-
 import { DataTableDesktopContent } from "./data-table-desktop-content.js";
+import { DataTableFilterPopoverStateProvider } from "./data-table-filter-popover-state.js";
+import { DataTablePagination } from "./data-table-pagination.js";
 
 type DataTableProps<TData> = React.ComponentProps<"div"> & {
   table: TanstackTable<TData>;
   actionBar?: React.ReactNode;
+  /**
+   * The table's controls, normally a `DataTableToolbar` (search, filter pills,
+   * applied chips, Columns menu). On wide screens they become the table's top
+   * bar: drawn inside the frame, above the column headers, on the header
+   * surface. On phones they stay above the cards.
+   */
+  children?: React.ReactNode;
   /** Keep existing rows readable while a background query refreshes them. */
   isUpdating?: boolean;
   /** Replaces the default `overflow-hidden rounded-md border` frame around the table. */
@@ -46,15 +52,43 @@ type DataTableProps<TData> = React.ComponentProps<"div"> & {
    * caller sorts the rows so each group's rows sit together.
    */
   rowGroupOf?: DataTableRowGroupOf<TData>;
+  /**
+   * For the one main table of a desktop list page: a short table hugs its rows
+   * with the paginator directly beneath, while a taller one caps at the height
+   * the page leaves it, scrolls its rows under a header that stays in view,
+   * and keeps the paginator on screen. A minimum height keeps rows readable on
+   * short screens, where the page scrolls instead.
+   *
+   * The table marks itself `data-fills-viewport`; the page around it must be
+   * bounded to the viewport and lay it out in a flex column. Phones keep page
+   * scrolling, because their rows are cards. Pass the same to the page's
+   * `DataTableSkeleton` so loading holds the same frame.
+   */
+  fillsViewport?: boolean;
+  /**
+   * A band drawn inside the table frame, desktop only, under the top bar and
+   * above the column headers. Phones, whose rows are cards, never render it.
+   */
+  contentHeader?: React.ReactNode;
+  /** Show the footer paginator; set false for fixed-size previews such as reports. */
+  showPagination?: boolean;
 };
 
 /**
- * The shared list table. It never hides a column for lack of width: on wide
- * screens the identifying and actions columns stay pinned while the rest
- * scroll sideways under a soft edge fade, and on phones each row becomes
- * a card that opens its record, or, with no record link, expands to every
- * field, the reader-hidden ones included. Only the reader hides columns, through the toolbar's Columns menu,
- * and a note says so; phones have neither, since their cards hide nothing.
+ * The shared list table. Its `children` (the toolbar) are the table's top bar:
+ * on wide screens they sit inside the frame above the column headers; on
+ * phones they sit above the cards.
+ *
+ * It never hides a column for lack of width: on wide screens the identifying
+ * and actions columns stay pinned while the rest scroll sideways, and on
+ * phones each row becomes a card that opens its record, or, with no record
+ * link, expands to every field, the reader-hidden ones included. Only the
+ * reader hides columns, through the toolbar's Columns menu, whose button
+ * counts them; a table with no such menu shows a note with Show All instead.
+ * Phones have neither, since their cards hide nothing.
+ *
+ * Vertical scrolling belongs to the page unless the page opts into
+ * `fillsViewport`.
  */
 export function DataTable<TData>({
   table,
@@ -65,41 +99,112 @@ export function DataTable<TData>({
   emptyMessage,
   onClearFilters,
   rowGroupOf,
+  fillsViewport = false,
+  contentHeader,
+  showPagination = true,
   children,
   className,
   ...props
 }: DataTableProps<TData>) {
   const isPhoneWidth = useIsPhoneWidth();
-  const hasRows = table.getRowModel().rows.length > 0;
-  const visibleRowGrouping = rowGroupOf ? { rowGroupOf } : {};
+  const fillsFrame = fillsViewport && !isPhoneWidth;
   const emptyState = <DataTableEmptyState table={table} emptyMessage={emptyMessage} onClearFilters={onClearFilters} />;
   return (
-    <div {...props} data-slot="data-table" className={cn("relative flex min-w-0 w-full flex-col gap-2.5", className)}>
-      {isUpdating && <DataTableUpdateStatus />}
-      {children}
-      {isPhoneWidth ? null : <DataTableHiddenColumnsNote table={table} />}
-      {isPhoneWidth ? (
-        <div data-slot="data-table-content" aria-busy={isUpdating || undefined}>
-          {hasRows ? (
-            <DataTableCardList table={table} {...visibleRowGrouping} />
-          ) : (
-            <div className="flex h-24 items-center justify-center rounded-md border bg-card p-3">{emptyState}</div>
-          )}
-        </div>
-      ) : (
-        <DataTableDesktopContent
+    <DataTableFilterPopoverStateProvider>
+      <div
+        {...props}
+        data-slot="data-table"
+        data-fills-viewport={fillsFrame ? "" : undefined}
+        className={cn(
+          "relative flex min-w-0 w-full flex-col gap-2.5",
+          fillsFrame && readFilledFrameClassName(table.getRowModel().rows.length),
+          className,
+        )}
+      >
+        {isUpdating && <DataTableUpdateStatus />}
+        {isPhoneWidth ? (
+          <>
+            {children}
+            <DataTablePhoneContent
+              table={table}
+              isUpdating={isUpdating}
+              rowGroupOf={rowGroupOf}
+              emptyState={emptyState}
+            />
+          </>
+        ) : (
+          <DataTableDesktopContent
+            table={table}
+            toolbar={children}
+            contentHeader={contentHeader}
+            isUpdating={isUpdating}
+            contentClassName={contentClassName}
+            fillsHeight={fillsFrame}
+            rowGroupOf={rowGroupOf}
+            emptyState={emptyState}
+          />
+        )}
+        <DataTableFooter
           table={table}
-          isUpdating={isUpdating}
-          contentClassName={contentClassName}
-          rowGroupOf={rowGroupOf}
-          emptyState={emptyState}
-          hasRows={hasRows}
+          showPagination={showPagination}
+          withSelectionStatus={withSelectionStatus}
+          actionBar={actionBar}
         />
-      )}
-      <div className="flex flex-col gap-2.5">
-        <DataTablePagination table={table} withSelectionStatus={withSelectionStatus} />
-        {renderSelectionActionBar(table, actionBar)}
       </div>
+    </DataTableFilterPopoverStateProvider>
+  );
+}
+
+/** Fewer rows than this never need the taller floor. */
+const TALL_TABLE_ROWS = 4;
+
+/**
+ * Under `fillsViewport` the table takes the height the page leaves it, above
+ * a floor that keeps its rows readable on short screens.
+ */
+function readFilledFrameClassName(rowCount: number): string {
+  return rowCount >= TALL_TABLE_ROWS ? "min-h-96 flex-1" : "min-h-60 flex-1";
+}
+
+function DataTablePhoneContent<TData>({
+  table,
+  isUpdating,
+  rowGroupOf,
+  emptyState,
+}: {
+  readonly table: TanstackTable<TData>;
+  readonly isUpdating: boolean;
+  readonly rowGroupOf: DataTableRowGroupOf<TData> | undefined;
+  readonly emptyState: React.ReactNode;
+}) {
+  return (
+    <div data-slot="data-table-content" aria-busy={isUpdating || undefined}>
+      {table.getRowModel().rows.length > 0 ? (
+        <DataTableCardList table={table} rowGroupOf={rowGroupOf} />
+      ) : (
+        <div className="flex h-24 items-center justify-center rounded-md border bg-card p-3">{emptyState}</div>
+      )}
+    </div>
+  );
+}
+
+function DataTableFooter<TData>({
+  table,
+  showPagination,
+  withSelectionStatus,
+  actionBar,
+}: {
+  readonly table: TanstackTable<TData>;
+  readonly showPagination: boolean;
+  readonly withSelectionStatus: boolean;
+  readonly actionBar: React.ReactNode;
+}) {
+  const selectionActions = table.getFilteredSelectedRowModel().rows.length > 0 ? actionBar : null;
+  if (!showPagination && !selectionActions) return null;
+  return (
+    <div className="flex shrink-0 flex-col gap-2.5">
+      {showPagination ? <DataTablePagination table={table} withSelectionStatus={withSelectionStatus} /> : null}
+      {selectionActions}
     </div>
   );
 }
@@ -150,8 +255,4 @@ function DataTableEmptyState<TData>({
       )}
     </div>
   );
-}
-
-function renderSelectionActionBar<TData>(table: TanstackTable<TData>, actionBar: React.ReactNode): React.ReactNode {
-  return actionBar && table.getFilteredSelectedRowModel().rows.length > 0 && actionBar;
 }

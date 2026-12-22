@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import type { z } from "zod";
+import type { EmailLayoutComponent } from "./components/email-layout.js";
 
 /**
  * What an email template IS: a name, a description an operator can read, the
@@ -26,6 +27,13 @@ export const EMAIL_TEMPLATE_NAME_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*\.[a-z][
 export const EMAIL_TEMPLATE_DESCRIPTION_MIN_LENGTH = 20;
 
 /**
+ * The document around a body. `"default"` is the renderer's layout (the
+ * application's, or `EmailLayout`); `"none"` means `body` writes its own
+ * `<Html>`; a component frames this template alone.
+ */
+export type EmailTemplateLayout = "default" | "none" | EmailLayoutComponent;
+
+/**
  * A declared email template.
  *
  * `TProps` is constrained to `z.ZodType` rather than `z.ZodObject` for the
@@ -49,6 +57,8 @@ export type EmailTemplateDefinition<TProps extends z.ZodType> = {
   subject(props: z.output<TProps>): string;
   /** The line an inbox shows beside the subject. Omit to show none. */
   preview?(props: z.output<TProps>): string;
+  /** Defaults to `"default"`. */
+  readonly layout?: EmailTemplateLayout;
   body(props: z.output<TProps>): ReactElement;
   /**
    * Named, complete prop sets — the preview gallery renders these, and

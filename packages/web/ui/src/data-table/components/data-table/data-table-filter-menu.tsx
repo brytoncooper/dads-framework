@@ -94,7 +94,7 @@ export function DataTableFilterMenu<TData>({
         id: column.id,
         value: variant === "multiSelect" ? [value] : value,
         variant,
-        operator: getDefaultFilterOperator(variant),
+        operator: getDefaultFilterOperator(variant, column.columnDef.meta?.operators),
         filterId: generateId({ length: 8 }),
       };
 

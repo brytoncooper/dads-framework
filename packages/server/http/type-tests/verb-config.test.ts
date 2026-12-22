@@ -370,6 +370,7 @@ describe("route compile-time guarantees", () => {
           | "params"
           | "query"
           | "body"
+          | "headers"
           | "subject"
           | "authenticatedSubject"
           | "untrustedAuthorizationContext"

@@ -19,7 +19,9 @@ import {
 } from "../../../overlays/index.js";
 
 import { useDataTableCopy } from "../../copy/data-table-copy.js";
-import type { Option } from "../../lib/data-table-types.js";
+import { readChosenValues } from "../../lib/chosen-values.js";
+import type { EmptyChoice, Option } from "../../lib/data-table-types.js";
+import { EMPTY_CHOICE_VALUE, toggleEmptyChoiceSelection } from "../../lib/empty-choice.js";
 
 type DataTableFacetedFilterProps<TData, TValue> = {
   column?: Column<TData, TValue>;
@@ -27,6 +29,11 @@ type DataTableFacetedFilterProps<TData, TValue> = {
   options: Option[];
   multiple?: boolean;
   canClear?: boolean;
+  /**
+   * `multiple` only: offer a first, separate "has none" choice with this
+   * label. It and the values are exclusive: picking one drops the other.
+   */
+  emptyChoice?: EmptyChoice | undefined;
 };
 
 export function DataTableFacetedFilter<TData, TValue>({
@@ -35,44 +42,33 @@ export function DataTableFacetedFilter<TData, TValue>({
   options,
   multiple,
   canClear = true,
+  emptyChoice,
 }: DataTableFacetedFilterProps<TData, TValue>) {
   const t = useDataTableCopy();
   const [open, setOpen] = React.useState(false);
 
-  const columnFilterValue = column?.getFilterValue();
-  const selectedValues = new Set(
-    Array.isArray(columnFilterValue)
-      ? columnFilterValue.filter((value): value is string => typeof value === "string")
-      : [],
-  );
+  const selectedValues = new Set(readChosenValues(column?.getFilterValue()));
   const clearLabel = title
     ? t("dataTable.action.clearNamedFilter", { columnLabel: title })
     : t("dataTable.action.clearFilter");
 
-  const onItemSelect = React.useCallback(
-    (option: Option, isSelected: boolean) => {
-      if (!column) return;
+  const offeredEmptyChoice = multiple ? emptyChoice : undefined;
 
-      if (multiple) {
-        const newSelectedValues = new Set(selectedValues);
-        if (isSelected) {
-          newSelectedValues.delete(option.value);
-        } else {
-          newSelectedValues.add(option.value);
-        }
-        const filterValues = Array.from(newSelectedValues);
-        column.setFilterValue(filterValues.length ? filterValues : undefined);
-      } else {
-        if (!isSelected) {
-          column.setFilterValue([option.value]);
-        } else if (canClear) {
-          column.setFilterValue(undefined);
-        }
-        setOpen(false);
-      }
-    },
-    [canClear, column, multiple, selectedValues],
-  );
+  const onItemSelect = (pressed: string) => {
+    if (!column) return;
+
+    if (multiple) {
+      const filterValues = toggleEmptyChoiceSelection(Array.from(selectedValues), pressed);
+      column.setFilterValue(filterValues.length ? filterValues : undefined);
+      return;
+    }
+    if (!selectedValues.has(pressed)) {
+      column.setFilterValue([pressed]);
+    } else if (canClear) {
+      column.setFilterValue(undefined);
+    }
+    setOpen(false);
+  };
 
   const onReset = React.useCallback(() => {
     column?.setFilterValue(undefined);
@@ -85,7 +81,11 @@ export function DataTableFacetedFilter<TData, TValue>({
           <Button type="button" variant="outline" size="sm" className="border-input border-dashed font-normal">
             <PlusCircle />
             {title}
-            <FacetedFilterSelection options={options} selectedValues={selectedValues} multiple={multiple === true} />
+            <FacetedFilterSelection
+              options={withEmptyChoice(options, offeredEmptyChoice)}
+              selectedValues={selectedValues}
+              multiple={multiple === true}
+            />
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-50 p-0" align="start">
@@ -93,6 +93,15 @@ export function DataTableFacetedFilter<TData, TValue>({
             <CommandInput placeholder={title} />
             <CommandList className="max-h-full">
               <CommandEmpty>{t("dataTable.state.noFilterResults")}</CommandEmpty>
+              {offeredEmptyChoice === undefined ? null : (
+                <EmptyChoiceItem
+                  label={offeredEmptyChoice.label}
+                  isSelected={selectedValues.has(EMPTY_CHOICE_VALUE)}
+                  onSelect={() => {
+                    onItemSelect(EMPTY_CHOICE_VALUE);
+                  }}
+                />
+              )}
               <CommandGroup className="max-h-[300px] scroll-py-1 overflow-y-auto overflow-x-hidden">
                 {options.map((option) => {
                   const isSelected = selectedValues.has(option.value);
@@ -101,20 +110,10 @@ export function DataTableFacetedFilter<TData, TValue>({
                     <CommandItem
                       key={option.value}
                       onSelect={() => {
-                        onItemSelect(option, isSelected);
+                        onItemSelect(option.value);
                       }}
                     >
-                      {multiple ? (
-                        <div
-                          data-slot="data-table-multi-select-checkbox"
-                          className={cn(
-                            "flex size-4 items-center justify-center rounded-sm border border-primary",
-                            isSelected ? "bg-primary text-primary-foreground" : "opacity-50 [&_svg]:invisible",
-                          )}
-                        >
-                          <Check />
-                        </div>
-                      ) : null}
+                      {multiple ? <MultiSelectCheckbox isSelected={isSelected} /> : null}
                       {option.icon && <option.icon />}
                       <FilterOption option={option} />
                       {option.count && (
@@ -157,6 +156,52 @@ export function DataTableFacetedFilter<TData, TValue>({
       )}
     </div>
   );
+}
+
+/** The empty choice on its own above the options, with a line saying it stands alone. */
+function EmptyChoiceItem({
+  label,
+  isSelected,
+  onSelect,
+}: {
+  readonly label: string;
+  readonly isSelected: boolean;
+  readonly onSelect: () => void;
+}) {
+  const t = useDataTableCopy();
+  return (
+    <>
+      <CommandGroup>
+        <CommandItem value={label} onSelect={onSelect}>
+          <MultiSelectCheckbox isSelected={isSelected} />
+          <span className="truncate">{label}</span>
+        </CommandItem>
+        <p className="px-2 pt-0.5 pb-1.5 text-xs text-muted-foreground">
+          {t("dataTable.filter.emptyChoiceAlone", { emptyLabel: label })}
+        </p>
+      </CommandGroup>
+      <CommandSeparator />
+    </>
+  );
+}
+
+function MultiSelectCheckbox({ isSelected }: { readonly isSelected: boolean }) {
+  return (
+    <div
+      data-slot="data-table-multi-select-checkbox"
+      className={cn(
+        "flex size-4 items-center justify-center rounded-sm border border-primary",
+        isSelected ? "bg-primary text-primary-foreground" : "opacity-50 [&_svg]:invisible",
+      )}
+    >
+      <Check />
+    </div>
+  );
+}
+
+function withEmptyChoice(options: Option[], emptyChoice: EmptyChoice | undefined): Option[] {
+  if (emptyChoice === undefined) return options;
+  return [{ label: emptyChoice.label, value: EMPTY_CHOICE_VALUE }, ...options];
 }
 
 function selectedOptions(options: Option[], selectedValues: ReadonlySet<string>) {

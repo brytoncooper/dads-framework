@@ -74,6 +74,17 @@ describe("MasterDetailLayout", () => {
     expect(frame?.className.split(" ")).toContain("lg:grid-cols-[18rem_minmax(0,1fr)]");
   });
 
+  it("gives a wide rail a 22rem column on desktop instead of the sidebar's 18rem", () => {
+    const { container } = render(
+      <MasterDetailLayout label="Assets" selected={false} listSearch={{}} railWidth="wide" rail={<p>rows</p>}>
+        <p>record</p>
+      </MasterDetailLayout>,
+    );
+    const frameClasses = container.querySelector('[data-slot="master-detail"]')?.className.split(" ") ?? [];
+    expect(frameClasses).toContain("lg:grid-cols-[22rem_minmax(0,1fr)]");
+    expect(frameClasses).not.toContain("lg:grid-cols-[18rem_minmax(0,1fr)]");
+  });
+
   it("asks the shell for the whole viewport, with the record pane scrolling on a phone too", () => {
     for (const selected of [false, true]) {
       const { container, unmount } = render(

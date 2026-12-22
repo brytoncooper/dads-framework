@@ -1,8 +1,8 @@
 /**
  * What: no DataTable column is ever hidden by screen width. Wide screens pin
  * the identifying and actions columns and keep every other column; the reader
- * alone hides columns through the Columns menu, remembered per table and
- * announced with a Show All note; phones render every row as a card that opens
+ * alone hides columns through the Settings menu, remembered per table and
+ * counted on its button; phones render every row as a card that opens
  * its record on tap, or, with no record link, expands in place to every field
  * (reader-hidden ones included), and a phone toolbar keeps the primary controls
  * and search in view beside one Filters button whose sheet holds the rest,
@@ -164,7 +164,7 @@ export function detailLabels(container: HTMLElement): (string | null)[] {
 }
 
 export function openColumnsMenu(): void {
-  fireEvent.keyDown(screen.getByRole("button", { name: "Columns" }), {
+  fireEvent.keyDown(screen.getByRole("button", { name: "Settings" }), {
     key: "Enter",
   });
 }

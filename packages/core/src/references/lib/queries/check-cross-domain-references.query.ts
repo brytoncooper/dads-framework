@@ -1,10 +1,8 @@
 import { ok, type Result } from "../../../errors/index.js";
 
-import type { CrossDomainReference } from "../cross-domain-reference.js";
-import {
-  checkCrossDomainReferences,
-  type CrossDomainReferenceQueryClient,
-} from "../database/check-cross-domain-references.js";
+import type { CrossDomainReference, DanglingReferenceFinding } from "../cross-domain-reference.js";
+import { checkCrossDomainReferences } from "../database/check-cross-domain-references.js";
+import type { CrossDomainReferencePool, CrossDomainReferenceQueryClient } from "../database/statement-timeout.js";
 import { formatCleanReport, formatDanglingReferenceReport } from "../logic/format-dangling-reference-report.js";
 
 /** What one run of the check says, in the words the CLI prints. */
@@ -20,10 +18,16 @@ export type CrossDomainReferenceCheckReport = {
 };
 
 export type CheckCrossDomainReferencesDependencies = {
-  readonly pool: CrossDomainReferenceQueryClient;
   /** This product's assembled declarations, from its composition root. */
   readonly references: readonly CrossDomainReference[];
-};
+} & (
+  | { readonly pool: CrossDomainReferenceQueryClient; readonly statementTimeoutMs?: undefined }
+  | {
+      readonly pool: CrossDomainReferencePool;
+      /** How long each reference's query may run. Absent leaves the pool's own timeout in force. */
+      readonly statementTimeoutMs?: number | undefined;
+    }
+);
 
 /**
  * ADR-0023's detection wall, run on demand against a live environment.
@@ -38,8 +42,8 @@ export class CheckCrossDomainReferences {
   constructor(private readonly dependencies: CheckCrossDomainReferencesDependencies) {}
 
   async execute(): Promise<Result<CrossDomainReferenceCheckReport>> {
-    const { pool, references } = this.dependencies;
-    const findings = await checkCrossDomainReferences(pool, references);
+    const { references } = this.dependencies;
+    const findings = await this.findDangling();
     const danglingRows = findings.reduce((total, finding) => total + finding.rows, 0);
 
     return ok({
@@ -51,5 +55,14 @@ export class CheckCrossDomainReferences {
           ? formatCleanReport(references.length)
           : formatDanglingReferenceReport(findings, references.length),
     });
+  }
+
+  private findDangling(): Promise<readonly DanglingReferenceFinding[]> {
+    const dependencies = this.dependencies;
+    if (dependencies.statementTimeoutMs === undefined) {
+      return checkCrossDomainReferences(dependencies.pool, dependencies.references);
+    }
+    const { pool, references, statementTimeoutMs } = dependencies;
+    return checkCrossDomainReferences(pool, references, { statementTimeoutMs });
   }
 }

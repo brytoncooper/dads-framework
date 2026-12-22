@@ -53,7 +53,7 @@ export function DataTableFilterItem<TData>({
   const inputId = `${filterItemId}-input`;
 
   const columnMeta = column?.columnDef.meta;
-  const filterOperators = getFilterOperators(filter.variant);
+  const filterOperators = getFilterOperators(filter.variant, columnMeta?.operators);
   const selectedOperator = filterOperators.find((operator) => operator.value === filter.operator);
 
   const onItemKeyDown = React.useCallback(
@@ -114,7 +114,7 @@ export function DataTableFilterItem<TData>({
                       onFilterUpdate(filter.filterId, {
                         id: column.id,
                         variant,
-                        operator: getDefaultFilterOperator(variant),
+                        operator: getDefaultFilterOperator(variant, column.columnDef.meta?.operators),
                         value: "",
                       });
 

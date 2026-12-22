@@ -16,7 +16,7 @@
  * - **A client outlives its checkout.** `pg` returns the same client object to
  *   the pool and hands it out again, so instrumenting on every checkout would
  *   wrap the wrapper and count one statement twice, then four times. The
- *   `WeakSet` below makes it once per client, for the life of that client.
+ *   `WeakMap` below makes it once per client, for the life of that client.
  * - **`query` is overloaded eight ways** — text, config, values, callback,
  *   submittable. Rather than re-implement pg's overload resolution (and get it
  *   wrong the first time pg adds a shape), the wrapper forwards whatever it
@@ -26,10 +26,15 @@
  *   no business owning.
  *
  * The actor stamp is deliberately NOT counted: it is the pool's own cost, not
- * the request's, and it is issued before this wrapper is installed.
+ * the request's. A reused client already carries the wrapper when it is stamped
+ * again, so the stamp goes through {@link queryWithoutCounting}.
  */
 
-import { chargeDatabaseQuery, countDatabaseQuery } from "@dads-framework/core/runtime/request-work";
+import {
+  captureDatabaseQueryCharge,
+  chargeDatabaseQuery,
+  countDatabaseQuery,
+} from "@dads-framework/core/runtime/request-work";
 
 /**
  * A function this module is willing to call with whatever it was handed.
@@ -46,11 +51,11 @@ function isForwardingCall(value: unknown): value is ForwardingCall {
 }
 
 /**
- * Clients already carrying the counter. A `WeakSet` rather than a flag on the
- * client: it adds no property to an object `pg` owns, and it forgets the
- * client exactly when the client is collected.
+ * The uncounted `query` of each client already carrying the counter. A
+ * `WeakMap` rather than a property on the client: it adds nothing to an object
+ * `pg` owns, and it forgets the client exactly when the client is collected.
  */
-const instrumented = new WeakSet<object>();
+const uncountedQueries = new WeakMap<object, ForwardingCall>();
 
 /**
  * Installs the statement counter on `client`, once. Safe to call on every
@@ -60,17 +65,31 @@ const instrumented = new WeakSet<object>();
  * database in sight, and does nothing to one that has no `query` to replace.
  */
 export function countStatementsOn(client: object): void {
-  if (instrumented.has(client)) return;
+  if (uncountedQueries.has(client)) return;
   if (!("query" in client)) return;
   const issueStatement: unknown = client.query;
   if (!isForwardingCall(issueStatement)) return;
-  instrumented.add(client);
+  const uncounted = issueStatement.bind(client);
+  uncountedQueries.set(client, uncounted);
   Object.defineProperty(client, "query", {
     configurable: true,
     writable: true,
     enumerable: false,
-    value: countingQuery(issueStatement.bind(client)),
+    value: countingQuery(uncounted),
   });
+}
+
+/**
+ * Runs a statement the pool issues for itself, charging no request for it,
+ * whether or not `client` already carries the counter.
+ */
+export async function queryWithoutCounting(
+  client: { query(text: string, values: string[]): Promise<unknown> },
+  text: string,
+  values: string[],
+): Promise<unknown> {
+  const uncounted = uncountedQueries.get(client);
+  return await (uncounted === undefined ? client.query(text, values) : uncounted(text, values));
 }
 
 function countingQuery(issueStatement: ForwardingCall): ForwardingCall {
@@ -92,11 +111,16 @@ function countingQuery(issueStatement: ForwardingCall): ForwardingCall {
 /**
  * The same arguments, with the caller's callback wrapped so the statement is
  * charged the moment `pg` reports it done — success or failure alike.
+ *
+ * Who pays is decided here, as the statement is issued: `pg` calls back from
+ * the socket's own event, whose async context is that of whoever opened the
+ * connection rather than of the request that asked.
  */
 function chargedCallbackArgs(args: readonly unknown[], callback: ForwardingCall): readonly unknown[] {
+  const charge = captureDatabaseQueryCharge();
   const startedAt = performance.now();
   const charged = (...callbackArgs: readonly unknown[]): unknown => {
-    countDatabaseQuery(performance.now() - startedAt);
+    charge(performance.now() - startedAt);
     return callback(...callbackArgs);
   };
   return [...args.slice(0, -1), charged];

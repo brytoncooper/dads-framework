@@ -183,7 +183,7 @@ export class S3DirectTransferStorage implements DirectTransferStorage {
     readonly expiresInSeconds: number;
   }): Promise<string> {
     if (this.options.downloadSigner)
-      return Promise.resolve(this.options.downloadSigner.sign(input.key, input.expiresInSeconds, input.fileName));
+      return this.options.downloadSigner.sign(input.key, input.expiresInSeconds, input.fileName);
     const { sdk, client } = await this.loadClient();
     const { getSignedUrl } = await loadS3Presigner();
     return getSignedUrl(

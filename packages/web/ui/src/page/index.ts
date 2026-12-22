@@ -25,6 +25,7 @@ export {
   MasterDetailLayout,
   MasterDetailNoSelection,
   type MasterDetailListSearch,
+  type MasterDetailRailWidth,
   useInMasterDetailPane,
   useIsMasterDetailDesktop,
   useMasterDetailListSearch,

@@ -97,7 +97,7 @@ export class S3ObjectStorage implements ObjectStorage {
   }
 
   async getSignedUrl(key: string, expiresInSeconds: number): Promise<string> {
-    if (this.options.downloadSigner) return Promise.resolve(this.options.downloadSigner.sign(key, expiresInSeconds));
+    if (this.options.downloadSigner) return this.options.downloadSigner.sign(key, expiresInSeconds);
     const { sdk, client } = await this.loadClient();
     const { getSignedUrl } = await loadS3Presigner();
     return getSignedUrl(client, new sdk.GetObjectCommand({ Bucket: this.options.bucket, Key: key }), {

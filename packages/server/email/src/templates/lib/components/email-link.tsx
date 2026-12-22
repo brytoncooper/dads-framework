@@ -2,15 +2,18 @@ import { Link } from "@react-email/components";
 import React from "react";
 import type { CSSProperties, ReactElement } from "react";
 
-import { emailTheme } from "../email-theme.js";
+import { useEmailTheme } from "../email-theme-context.js";
+import type { EmailTheme } from "../email-theme.js";
 
 /** An inline link for secondary actions and references. */
 
-const linkStyle: CSSProperties = {
-  color: emailTheme.color.link,
-  textDecoration: "underline",
-  wordBreak: "break-all",
-};
+function linkStyle({ color }: EmailTheme): CSSProperties {
+  return {
+    color: color.link,
+    textDecoration: "underline",
+    wordBreak: "break-all",
+  };
+}
 
 export type EmailLinkProps = {
   readonly href: string;
@@ -18,8 +21,9 @@ export type EmailLinkProps = {
 };
 
 export function EmailLink({ href, children }: EmailLinkProps): ReactElement {
+  const theme = useEmailTheme();
   return (
-    <Link href={href} style={linkStyle}>
+    <Link href={href} style={linkStyle(theme)}>
       {children}
     </Link>
   );

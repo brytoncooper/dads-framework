@@ -14,6 +14,40 @@ Define one frozen wire contract per endpoint with `getOperation`, `listOperation
 
 The compiler enforces the same verb rules as `@dads-framework/http`: `getOperation` refuses array responses, `listOperation` requires a paginated query (`{ page, perPage }`), `patchOperation` and `putOperation` require `body`, `deleteOperation` and `postNoContentOperation` omit `response`, and `:param` path segments require a matching `params` schema. Share the contract between server routes (`operation: ...`) and `@dads-framework/client` (`callApi` / `createApiClient`).
 
+## Column filters
+
+Declare a list endpoint's filterable columns once with `filterSpec`, spread its `queryShape` into `listQuery`, and parse the validated string into typed clauses.
+
+```ts
+import { filterField, filterSpec, listQuery } from "@dads-framework/core/contract";
+import { z } from "zod";
+
+const orderFilters = filterSpec({
+  name: filterField.text(),
+  status: filterField.enum(z.enum(["OPEN", "CLOSED"])),
+  quantity: filterField.number({ operators: ["gte", "lte"] }),
+});
+const query = listQuery({ ...orderFilters.queryShape });
+
+const { filters, joinOperator } = query.parse({ filters: "name.acme*status.OPEN,CLOSED*quantity.gte.5" });
+const clauses = orderFilters.parse(filters);
+```
+
+`filters` is a `*`-separated string of `field[.operator].value[,value]`. A backslash escapes `*`, `.`, `,`, and itself. `joinOperator` is `and` or `or`; absent means `and`.
+
+| Field builder                | Operators                                                                  | Bare value | Bare list   |
+| ---------------------------- | -------------------------------------------------------------------------- | ---------- | ----------- |
+| `text({ maxLength })`        | `iLike`, `notILike`, `eq`, `ne`, `isEmpty`, `isNotEmpty`                   | `iLike`    | refused     |
+| `enum(schema)`, `id(schema)` | `eq`, `ne`, `inArray`, `notInArray`, `isEmpty`, `isNotEmpty`               | `eq`       | `inArray`   |
+| `number()`, `date()`         | `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `isBetween`, `isEmpty`, `isNotEmpty` | `eq`       | `isBetween` |
+| `boolean()`                  | `eq`, `ne`                                                                 | `eq`       | refused     |
+
+- Every builder takes an optional non-empty `operators` list drawn from its own kind. `headerFilterOperators` holds the full lists for text, choice, and date columns.
+- Text values hold at most `maxLength` characters, 256 by default. Dates are epoch milliseconds, an ISO datetime with an offset, or an ISO day at midnight UTC. A range may omit one bound.
+- An unknown field, an operator the field does not list, a value its schema rejects, and more than 20 clauses (`MAX_FILTER_CLAUSES`) fail validation with a message that names the field. `parse` throws the same message.
+- `isRelativeToToday` is reserved in `FILTER_OPERATORS`. No field accepts it.
+- `matchesFilters(row, clauses, joinOperator, getters)` evaluates clauses in memory for test fakes. `decodeFilterParamString` splits a string without validating it.
+
 ## Versioned writes
 
 Use `rowVersionSchema` on read and success responses and spread `expectedRowVersionFields` into strict update bodies. `ROW_VERSION_CONFLICT` identifies an authorized stale save. See the [versioned update guide](../../../docs/architecture/stale-save.md).

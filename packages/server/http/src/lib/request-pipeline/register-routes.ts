@@ -6,7 +6,7 @@ import { ACCESS_REFUSAL_HEADER, ACCESS_REFUSAL_VALUE } from "@dads-framework/cor
 
 import { HttpWiringError } from "../http-errors.js";
 import { rememberAccessOutcome } from "../request-log/request-outcome.js";
-import type { RouteCapabilities } from "../route/capabilities.js";
+import { resolveCapabilities, type RouteCapabilities } from "../route/capabilities.js";
 import type { RawRouteDefinition } from "../route/define-raw-route.js";
 import type { RouteDefinition } from "../route/route-definition.js";
 import type { HttpRoute } from "../route/route-group.js";
@@ -24,6 +24,7 @@ import {
   type SubjectResolver,
   type VisibleResourceLookup,
 } from "./enforce-access.js";
+import { assertAudienceHasCaller, assertNoAppAudience, enforceAudience } from "./enforce-audience.js";
 import { compileRouteScopePlan } from "./enforce-scope.js";
 import { envelope } from "./envelope.js";
 import {
@@ -43,6 +44,7 @@ import { requestIdOf } from "./request-id.js";
 import { addRequestLanguageVaryHeader } from "./request-language-response.js";
 import { consumeBudget, limiterFor, sendRateLimited } from "./route-rate-limit.js";
 import { runRoute } from "./run-route.js";
+import { refuseWriteWhileImpersonating } from "./while-impersonating.js";
 
 export type RegisterRoutesOptions = AccessPorts & {
   readonly routes: readonly HttpRoute[];
@@ -106,6 +108,8 @@ type AllowedRequest = {
   readonly decision: Extract<AccessDecision, { outcome: "allow" }>;
   readonly limiter: RateLimiter | null;
   readonly featureState: FeatureStateProtocol | undefined;
+  /** App rung of the capability ladder, for the engines that read it per request. */
+  readonly appCapabilities: RouteCapabilities | undefined;
 };
 
 /**
@@ -118,7 +122,7 @@ function carryRequestScopes<T>(request: FastifyRequest, work: () => Promise<T>):
   return carryAuthorizationConsistency(request, () => answeringEachQuestionOnce(work));
 }
 
-/** enforce access → become the caller → feature preview → feature state → consume budget → run the pipeline → envelope. */
+/** enforce access → become the caller → refuse a write while impersonating → feature preview → feature state → consume budget → run the pipeline → envelope. */
 function buildRouteHandler(
   definition: RouteDefinition,
   options: RegisterRoutesOptions,
@@ -128,7 +132,8 @@ function buildRouteHandler(
   const scopePlan = compileRouteScopePlan(definition, options.accessModel);
   return async (request, reply) =>
     carryRequestScopes(request, async () => {
-      const decision = await enforceAccess(definition.access, request, options, scopePlan);
+      const access = await enforceAccess(definition.access, request, options, scopePlan);
+      const decision = enforceAudience(access, definition.capabilities.audience);
       rememberAccessOutcome(request, definition.access, decision);
       if (decision.outcome !== "allow") {
         rememberRefusedAuditActor(options.auditActorForSubject, request, decision);
@@ -140,6 +145,7 @@ function buildRouteHandler(
         decision,
         limiter,
         featureState: options.featureState,
+        appCapabilities: options.capabilities,
       };
       return carryResolvedAuditActor(options.auditActorForSubject, request, decision, () =>
         answerTypedRouteInPreview(definition, allowed, timeoutMs),
@@ -147,11 +153,12 @@ function buildRouteHandler(
     });
 }
 
-function answerTypedRouteInPreview(
+async function answerTypedRouteInPreview(
   definition: RouteDefinition,
   allowed: AllowedRequest,
   timeoutMs: number,
 ): Promise<FastifyReply> {
+  refuseImpersonatedWrite(definition, allowed);
   return withFeaturePreview(definition, allowed, () => answerTypedRoute(definition, allowed, timeoutMs));
 }
 
@@ -174,7 +181,7 @@ async function answerTypedRoute(
   return reply.status(definition.status).send(envelope(result.data, result.meta));
 }
 
-/** enforce access → become the caller → hand the request to the raw handler. No envelope, no deadline. */
+/** enforce access → become the caller → refuse a write while impersonating → hand the request to the raw handler. No envelope, no deadline. */
 function buildRawHandler(
   definition: RawRouteDefinition,
   options: RegisterRoutesOptions,
@@ -183,7 +190,8 @@ function buildRawHandler(
   compileRouteScopePlan(definition, options.accessModel);
   return async (request, reply) =>
     carryRequestScopes(request, async () => {
-      const decision = await enforceAccess(definition.access, request, options);
+      const access = await enforceAccess(definition.access, request, options);
+      const decision = enforceAudience(access, definition.capabilities.audience);
       rememberAccessOutcome(request, definition.access, decision);
       if (decision.outcome !== "allow") {
         rememberRefusedAuditActor(options.auditActorForSubject, request, decision);
@@ -196,6 +204,7 @@ function buildRawHandler(
         decision,
         limiter,
         featureState: options.featureState,
+        appCapabilities: options.capabilities,
       };
       await carryResolvedAuditActor(options.auditActorForSubject, request, decision, () =>
         answerRawRouteInPreview(definition, allowed),
@@ -203,7 +212,8 @@ function buildRawHandler(
     });
 }
 
-function answerRawRouteInPreview(definition: RawRouteDefinition, allowed: AllowedRequest): Promise<void> {
+async function answerRawRouteInPreview(definition: RawRouteDefinition, allowed: AllowedRequest): Promise<void> {
+  refuseImpersonatedWrite(definition, allowed);
   return withFeaturePreview(definition, allowed, () => answerRawRoute(definition, allowed));
 }
 
@@ -227,6 +237,14 @@ async function answerRawRoute(definition: RawRouteDefinition, allowed: AllowedRe
 }
 
 /** Refuses a write the route does not allow while a staff member is signed in as the user. */
+function refuseImpersonatedWrite(definition: HttpRoute, allowed: AllowedRequest): void {
+  const capabilities = resolveCapabilities(allowed.appCapabilities, undefined, definition.capabilities);
+  refuseWriteWhileImpersonating({
+    impersonation: allowed.decision.impersonation,
+    method: definition.method,
+    whileImpersonating: capabilities.whileImpersonating,
+  });
+}
 
 /** Runs `work` inside the caller's feature preview, when the request carries a live one. */
 function withFeaturePreview<T>(definition: HttpRoute, allowed: AllowedRequest, work: () => Promise<T>): Promise<T> {
@@ -325,10 +343,12 @@ function assertLookupsPortForRoute(definition: HttpRoute, lookups: VisibleResour
 export function registerRoutes(app: FastifyInstance, options: RegisterRoutesOptions): void {
   assertNoAppMachineCredential(options.capabilities);
   assertNoAppSiteServing(options.capabilities);
+  assertNoAppAudience(options.capabilities);
   const lookups = resolveLookupsPort(options);
   const effectiveOptions: RegisterRoutesOptions = lookups === undefined ? options : { ...options, lookups };
   for (const definition of effectiveOptions.routes) {
     assertLookupsPortForRoute(definition, lookups);
+    assertAudienceHasCaller(definition);
     app.route(toFastifyRoute(definition, routeOptionsFor(definition, effectiveOptions)));
   }
 }

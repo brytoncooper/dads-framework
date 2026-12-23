@@ -178,13 +178,14 @@ jobs:
           retention-days: 14
           compression-level: 0
 
-  # npm trusts this repository and workflow filename, with no GitHub environment.
-  # Adding `environment:` here requires recreating every trusted publisher.
+  # npm trusts this repository, workflow filename, and the protected `release` environment.
+  # Changing `environment:` here requires recreating every trusted publisher.
   publish:
     needs: [sign]
     if: >-
       !cancelled() && needs.sign.result == 'success' && inputs.publish == true &&
       github.ref == 'refs/heads/main' && github.event.repository.private == false
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

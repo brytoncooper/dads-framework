@@ -218,20 +218,22 @@ test("release workflows split facade build and pin gitleaks SHA-256 without weak
   assert.doesNotMatch(releaseWorkflow, /actions\/setup-go/);
 });
 
-test("npm publishing is opt-in, main-only, and carries no npm token or environment", () => {
+test("npm publishing is opt-in, main-only, bound to the release environment, and carries no npm token", () => {
   const workflow = readFileSync(join(repoRoot, RELEASE_WORKFLOW), "utf8");
   const input = workflow.slice(workflow.indexOf("      publish:\n"), workflow.indexOf("\npermissions:"));
   assert.match(input, /default: false/);
   assert.match(input, /type: boolean/);
 
+  const beforePublish = workflow.slice(0, workflow.indexOf("\n  publish:\n"));
   const job = workflow.slice(workflow.indexOf("\n  publish:\n"));
   assert.match(job, /needs: \[sign\]/);
   assert.match(job, /needs\.sign\.result == 'success' && inputs\.publish == true/);
   assert.match(job, /github\.ref == 'refs\/heads\/main' && github\.event\.repository\.private == false/);
+  assert.match(job, /^ {4}environment: release$/m);
   assert.match(job, /permissions:\n {6}contents: read\n {6}id-token: write\n/);
   assert.match(job, /name: \$\{\{ needs\.sign\.outputs\.artifact \}\}/);
   assert.match(job, /node scripts\/release\/publish-oidc\.mjs/);
-  // The trusted publishers name no environment, so the job must not declare one.
-  assert.doesNotMatch(workflow, /^ +environment:/m);
+  // Artifact-only jobs stay outside the environment so dry runs do not wait for review.
+  assert.doesNotMatch(beforePublish, /^ +environment:/m);
   assert.doesNotMatch(workflow, /^ +registry-url:|secrets\.|^ +NODE_AUTH_TOKEN:/m);
 });

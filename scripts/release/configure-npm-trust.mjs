@@ -9,10 +9,20 @@ import { RELEASE_WORKFLOW, releasePackageNames, repositorySlug } from "./release
 import { normalizeReleaseScope } from "./release-version.mjs";
 
 const workflowFile = basename(RELEASE_WORKFLOW);
+export const RELEASE_ENVIRONMENT = "release";
 
-/** The publish job declares no GitHub environment, so neither does the trusted publisher. */
+/** Matches the `publish` job in `release-artifacts.yml`, which binds the protected `release` environment. */
 export function trustArguments(name, repository) {
-  return ["trust", "github", name, `--file=${workflowFile}`, `--repository=${repository}`, "--allow-publish", "--yes"];
+  return [
+    "trust",
+    "github",
+    name,
+    `--file=${workflowFile}`,
+    `--repository=${repository}`,
+    `--environment=${RELEASE_ENVIRONMENT}`,
+    "--allow-publish",
+    "--yes",
+  ];
 }
 
 /** `npm trust list --json` prints one JSON object per publisher, not an array, and nothing for none. */
@@ -25,7 +35,7 @@ function isReleasePublisher(publisher, repository) {
     publisher.type === "github" &&
     publisher.file === workflowFile &&
     publisher.repository === repository &&
-    publisher.environment === undefined &&
+    publisher.environment === RELEASE_ENVIRONMENT &&
     publisher.permissions?.includes("createPackage") === true
   );
 }

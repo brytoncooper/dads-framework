@@ -19,7 +19,9 @@ The `scope` input selects a release track. The testing packages have their own v
 gh workflow run release-artifacts.yml --repo brytoncooper/dads-framework --ref main -f scope=framework -f publish=true
 ```
 
-With `publish` off, which is the default, the workflow stops after signing and leaves npm untouched.
+3. Approve the **`release`** environment deployment gate in the GitHub Actions run when the `publish` job pauses for review.
+
+With `publish` off, which is the default, the workflow stops after signing without waiting on the `release` environment and leaves npm untouched.
 
 The publish job runs `scripts/release/publish-oidc.mjs`, which:
 
@@ -61,11 +63,11 @@ node scripts/release/configure-npm-trust.mjs "$tooling/node_modules/npm" --scope
 
 Use `--scope testing` or `--scope all` to match the release. When npm opens its 2FA page, select the option to skip two-factor authentication for the next five minutes. Add `--dry-run` to validate the settings without signing in or changing anything.
 
-The script registers the repository `brytoncooper/dads-framework`, the workflow filename `release-artifacts.yml`, permission to run `npm publish`, and no GitHub environment. It waits two seconds between npm calls, as npm recommends; `--delay-ms` changes that. Running it again is safe: it skips packages that already have this publisher and never replaces a different one.
+The script registers the repository `brytoncooper/dads-framework`, the workflow filename `release-artifacts.yml`, the protected GitHub environment `release`, and permission to run `npm publish`. It waits two seconds between npm calls, as npm recommends; `--delay-ms` changes that. Running it again is safe: it skips packages that already have this publisher and never replaces a different one.
 
 npm does not report whether a publisher has expired. If a skipped package was registered more than two days ago and never published this way, revoke it with `node "$tooling/node_modules/npm/bin/npm-cli.js" trust revoke <package> --id=<id>` and run the script again.
 
-npm checks the repository and workflow filename, not the branch. The workflow publishes only from `main`, but anyone who can push a branch to this repository could change that condition on their branch and run it. Keep write access limited to people who may publish. To enforce the branch and an approval outside the workflow file, add a protected GitHub environment to the publish job and recreate every trusted publisher with `--environment`.
+Because every trusted publisher is bound to the protected `release` environment, GitHub enforces the `main` branch deployment policy and required reviewer approval before issuing the OIDC token npm exchanges for publishing. Changing the environment name in `.github/workflows/release-artifacts.yml` requires revoking and recreating every trusted publisher.
 
 [npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust/) · [Trusted publishing](https://docs.npmjs.com/trusted-publishers/)
 

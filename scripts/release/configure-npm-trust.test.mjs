@@ -8,6 +8,7 @@ const trusted = {
   type: "github",
   file: "release-artifacts.yml",
   repository,
+  environment: "release",
   permissions: ["createPackage"],
 };
 const EOTP = { status: 1, stdout: JSON.stringify({ error: { code: "EOTP" } }) };
@@ -44,13 +45,14 @@ function configure(names, npm, options = {}) {
   return { outcome, waits };
 }
 
-test("trusts the release workflow by filename, for publishing, with no environment", () => {
+test("trusts the release workflow by filename, for publishing, bound to the release environment", () => {
   assert.deepEqual(trustArguments("@dads-framework/core", repository), [
     "trust",
     "github",
     "@dads-framework/core",
     "--file=release-artifacts.yml",
     "--repository=brytoncooper/dads-framework",
+    "--environment=release",
     "--allow-publish",
     "--yes",
   ]);
@@ -78,7 +80,8 @@ test("reports a different publisher as a conflict and never replaces it", async 
     { type: "gitlab" },
     { file: "other.yml" },
     { repository: "someone/else" },
-    { environment: "release" },
+    { environment: undefined },
+    { environment: "staging" },
     { permissions: ["createStagedPackage"] },
   ]) {
     const registry = fakeNpm({ a: [listed({ ...trusted, ...difference })] });

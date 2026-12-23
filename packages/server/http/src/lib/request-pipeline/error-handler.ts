@@ -1,6 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
-import { describeException, type DiagnosticsReporter } from "@dads-framework/core/runtime/diagnostics";
 import { type HttpErrorResponse, mapErrorToHttpResponse } from "@dads-framework/core/errors/map-error-to-http-response";
 
 import {
@@ -10,8 +9,10 @@ import {
   ResponseDriftError,
   ServiceUnavailableError,
 } from "../http-errors.js";
-import { rememberErrorCode, rememberException } from "../request-log/request-outcome.js";
+import { rememberErrorCode } from "../request-log/request-outcome.js";
 import { mapPostgresUnavailability } from "./logic/map-postgres-unavailability.js";
+import { type SettledErrorResponse, settleErrorBody } from "./logic/settle-error-body.js";
+import { type ErrorHandlingOptions, recordUnexpectedFailure } from "./record-unexpected-failure.js";
 import { requestIdOf } from "./request-id.js";
 
 /**
@@ -32,15 +33,37 @@ const TRANSPORT_CODES: Record<number, string> = {
   408: "REQUEST_TIMEOUT",
 };
 
-/** Fastify decorates its own errors with a 4xx/5xx statusCode. */
-function isTransportError(error: unknown): error is { statusCode: number; message: string } {
-  if (typeof error !== "object" || error === null) return false;
+/**
+ * Fastify decorates its own errors with a 4xx/5xx statusCode. Null for a 5xx,
+ * which is masked like any other fault, and for an error that cannot be read.
+ */
+function mapTransportError(error: unknown): HttpErrorResponse | null {
+  if (typeof error !== "object" || error === null) return null;
   try {
-    const statusCode: unknown = Reflect.get(error, "statusCode");
-    return typeof statusCode === "number" && statusCode >= 400 && statusCode <= 599;
+    const status: unknown = Reflect.get(error, "statusCode");
+    if (typeof status !== "number" || !(status >= 400 && status < 500)) return null;
+    const message: unknown = Reflect.get(error, "message");
+    return {
+      status,
+      body: {
+        error: {
+          code: TRANSPORT_CODES[status] ?? "HTTP_ERROR",
+          message: typeof message === "string" ? message : "The request could not be completed",
+        },
+      },
+      unexpected: false,
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Zod bigint range issues carry raw `bigint` bounds, which `JSON.stringify` rejects; keep `Date`/`URL`/`toJSON` intact. */
+function toJsonSafeValidationIssues(issues: readonly unknown[]): unknown {
+  const parsed: unknown = JSON.parse(
+    JSON.stringify(issues, (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value)),
+  );
+  return parsed;
 }
 
 function mapHttpException(error: unknown, requestId: string): HttpErrorResponse | null {
@@ -51,7 +74,7 @@ function mapHttpException(error: unknown, requestId: string): HttpErrorResponse 
         error: {
           code: "VALIDATION_FAILED",
           message: `Request ${error.part} failed validation`,
-          details: { part: error.part, issues: error.cause.issues },
+          details: { part: error.part, issues: toJsonSafeValidationIssues(error.cause.issues) },
         },
       },
       unexpected: false,
@@ -100,88 +123,33 @@ function mapDomainOrUnknownError(error: unknown, requestId: string): HttpErrorRe
   return mapped.unexpected ? (mapPostgresUnavailability(error, requestId) ?? mapped) : mapped;
 }
 
-export type ErrorHandlingOptions = {
-  /**
-   * Where a fault goes besides the log line. Optional so the test
-   * harness and every existing caller are unchanged; the default reports
-   * nowhere, which is what a caller that never asked for one should get.
-   */
-  readonly diagnostics?: DiagnosticsReporter;
-  readonly release?: string;
-  readonly instanceId?: string;
-};
-
-function logUnexpectedError(request: FastifyRequest, requestId: string, error: unknown): void {
+/**
+ * What the client is told about `error`. Never throws: Fastify answers an error
+ * raised in here with that error's own message, so a getter or `Proxy` trap
+ * that throws would put its text on the wire.
+ */
+function answerFor(error: unknown, requestId: string): SettledErrorResponse {
   try {
-    request.log.error(
-      {
-        event: "unhandled.exception",
-        requestId,
-        err: error,
-      },
-      "request failed unexpectedly",
-    );
+    const mapped =
+      mapHttpException(error, requestId) ?? mapTransportError(error) ?? mapDomainOrUnknownError(error, requestId);
+    return { status: mapped.status, body: settleErrorBody(mapped.body), unexpected: mapped.unexpected };
   } catch {
-    const summary = describeException(error);
-    request.log.error(
-      {
-        event: "unhandled.exception",
-        requestId,
-        errorType: summary.type,
-        errorMessage: summary.message,
-        serializationFailed: true,
-      },
-      "request failed unexpectedly",
-    );
+    // With no error to read, the table gives its masked answer.
+    return mapErrorToHttpResponse(undefined, requestId);
   }
-}
-
-function recordUnexpectedFailure(
-  request: FastifyRequest,
-  requestId: string,
-  error: unknown,
-  options: ErrorHandlingOptions,
-): void {
-  logUnexpectedError(request, requestId, error);
-  // Beside the line, not instead of it: the line carries the full `err`
-  // serialization a human reads, and this carries the type and
-  // fingerprint a query groups by.
-  rememberException(request, describeException(error));
-  options.diagnostics?.captureException({
-    error,
-    source: "request",
-    requestId,
-    ...(request.routeOptions.url === undefined ? {} : { routeId: request.routeOptions.url }),
-    ...(options.release === undefined ? {} : { release: options.release }),
-    ...(options.instanceId === undefined ? {} : { instanceId: options.instanceId }),
-  });
 }
 
 export function installErrorHandling(app: FastifyInstance, options: ErrorHandlingOptions = {}): void {
   app.setErrorHandler((error: unknown, request: FastifyRequest, reply: FastifyReply) => {
     const requestId = requestIdOf(request);
-    const httpMapped = mapHttpException(error, requestId);
-    const mapped =
-      httpMapped ??
-      (isTransportError(error) && error.statusCode < 500
-        ? {
-            status: error.statusCode,
-            body: {
-              error: {
-                code: TRANSPORT_CODES[error.statusCode] ?? "HTTP_ERROR",
-                message: error.message,
-              },
-            },
-            unexpected: false,
-          }
-        : mapDomainOrUnknownError(error, requestId));
-    if (mapped.unexpected) {
+    const answer = answerFor(error, requestId);
+    if (answer.unexpected) {
       recordUnexpectedFailure(request, requestId, error, options);
     }
     // The envelope is the only place the code exists; the request row wants
     // it, and by `onResponse` the body is already on the wire.
-    rememberErrorCode(request, mapped.body.error.code);
-    void reply.status(mapped.status).send(mapped.body);
+    rememberErrorCode(request, answer.body.error.code);
+    void reply.status(answer.status).send(answer.body);
   });
 
   app.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {

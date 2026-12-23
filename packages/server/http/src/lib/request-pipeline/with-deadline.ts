@@ -1,3 +1,5 @@
+import { describeException } from "@dads-framework/core/runtime/diagnostics";
+
 import { HandlerTimeoutError } from "../http-errors.js";
 
 type Deadline = {
@@ -28,6 +30,28 @@ function startDeadline(ms: number, routePath: string): Deadline {
   };
 }
 
+function logOrphanRejection(routePath: string, error: unknown, log: OrphanLog): void {
+  try {
+    log.warn({ event: "handler.orphaned-rejection", routePath, err: error }, "timed-out handler eventually rejected");
+  } catch {
+    try {
+      const summary = describeException(error);
+      log.warn(
+        {
+          event: "handler.orphaned-rejection",
+          routePath,
+          errorType: summary.type,
+          errorMessage: summary.message,
+          serializationFailed: true,
+        },
+        "timed-out handler eventually rejected",
+      );
+    } catch {
+      // An orphaned rejection must never escape as an unhandled rejection.
+    }
+  }
+}
+
 /**
  * A timed-out handler keeps running after its socket is released; its
  * eventual rejection must land in the log, never as an unhandled rejection
@@ -35,12 +59,21 @@ function startDeadline(ms: number, routePath: string): Deadline {
  */
 function drainOrphan(work: Promise<unknown>, routePath: string, log: OrphanLog): void {
   void work.catch((error: unknown) => {
-    log.warn({ event: "handler.orphaned-rejection", routePath, err: error }, "timed-out handler eventually rejected");
+    logOrphanRejection(routePath, error, log);
   });
 }
 
-function toError(value: unknown): Error {
-  return value instanceof Error ? value : new Error(String(value));
+function toError(value: unknown): unknown {
+  try {
+    if (value instanceof Error) return value;
+  } catch {
+    return value;
+  }
+  try {
+    return new Error(String(value));
+  } catch {
+    return value;
+  }
 }
 
 /**

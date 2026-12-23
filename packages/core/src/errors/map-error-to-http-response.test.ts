@@ -29,6 +29,29 @@ describe("mapErrorToHttpResponse", () => {
     expect(mapped.body.error.details).toEqual({ slug: "acme" });
   });
 
+  it.each(["kind", "code", "message", "details"])("masks a DomainError whose %s cannot be read", (property) => {
+    const error = new DomainError("conflict", "TAKEN", "taken", { slug: "acme" });
+    Object.defineProperty(error, property, {
+      get: () => {
+        throw new Error("SECRET_LEAK");
+      },
+    });
+    expect(mapErrorToHttpResponse(error, "req-1")).toEqual(mapErrorToHttpResponse(undefined, "req-1"));
+  });
+
+  it("masks a DomainError of no known kind, and a proxy that refuses its prototype", () => {
+    const unknownKind = new DomainError("conflict", "TAKEN", "taken");
+    Object.defineProperty(unknownKind, "kind", { value: "constructor" });
+    const proxy = new Proxy(new DomainError("conflict", "TAKEN", "taken"), {
+      getPrototypeOf: () => {
+        throw new Error("SECRET_LEAK");
+      },
+    });
+    for (const error of [unknownKind, proxy]) {
+      expect(mapErrorToHttpResponse(error, "req-1")).toEqual(mapErrorToHttpResponse(undefined, "req-1"));
+    }
+  });
+
   it("hides internals on unknown errors and echoes the request id", () => {
     const mapped = mapErrorToHttpResponse(new Error("secret stack detail"), "req-9");
     expect(mapped.status).toBe(500);

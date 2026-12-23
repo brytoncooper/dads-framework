@@ -236,7 +236,9 @@ Throw typed `DomainError`s from domain code (`notFound`, `conflict`,
 statuses in one place. Kit-produced failures: request validation → 400,
 response drift / wiring bugs → masked 500 (logged loud), handler past its
 deadline → 503 `HANDLER_TIMEOUT`. Unknown errors are always masked — no
-internals in bodies, correlation id included.
+internals in bodies, correlation id included. So is an error that cannot be
+read, because a getter or `Proxy` trap on it throws, and a typed error whose
+`details` are not JSON-serializable.
 
 Two Postgres errors answer 503, because the same request can succeed later. The
 kit finds the SQLSTATE on the error or up to ten `cause` links below it. The

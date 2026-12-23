@@ -46,7 +46,7 @@ const clauses = orderFilters.parse(filters);
 - Text values hold at most `maxLength` characters, 256 by default. Dates are epoch milliseconds, an ISO datetime with an offset, or an ISO day at midnight UTC. A range may omit one bound.
 - An unknown field, an operator the field does not list, a value its schema rejects, and more than 20 clauses (`MAX_FILTER_CLAUSES`) fail validation with a message that names the field. `parse` throws the same message.
 - `isRelativeToToday` is reserved in `FILTER_OPERATORS`. No field accepts it.
-- `matchesFilters(row, clauses, joinOperator, getters)` evaluates clauses in memory for test fakes. `decodeFilterParamString` splits a string without validating it.
+- `matchesFilters(row, clauses, joinOperator, getters)` evaluates clauses in memory for test fakes. A `null` or missing value matches `isEmpty` and `notILike`, and no other operator. `decodeFilterParamString` splits a string without validating it.
 
 ## Versioned writes
 

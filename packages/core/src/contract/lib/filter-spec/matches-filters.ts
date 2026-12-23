@@ -1,7 +1,8 @@
 /**
  * Filter clauses evaluated in memory, for the fakes that stand in for a
- * domain's store in unit tests. A null or missing value matches no comparison,
- * negated ones included, as in SQL.
+ * domain's store in unit tests. A null or missing value matches no comparison
+ * except `notILike`, as `compileFilters` in `@dads-framework/postgres` answers:
+ * a row with no name does not contain the text.
  */
 import type { AnyFilterClause, FilterRangeValue } from "./filter-clauses.js";
 import type { FilterJoinOperator } from "./filter-operators.js";
@@ -41,8 +42,8 @@ function matchesValue(candidate: FilterableRowValue, clause: AnyFilterClause): b
   const isEmpty = candidate === null || candidate === undefined || candidate === "";
   if (clause.operator === "isEmpty") return isEmpty;
   if (clause.operator === "isNotEmpty") return !isEmpty;
-  if (candidate === null || candidate === undefined || !("value" in clause)) return false;
-  return comparesTo(candidate, clause);
+  if (candidate === null || candidate === undefined) return clause.operator === "notILike";
+  return "value" in clause && comparesTo(candidate, clause);
 }
 
 function comparesTo(candidate: PresentRowValue, clause: Valued<AnyFilterClause>): boolean {

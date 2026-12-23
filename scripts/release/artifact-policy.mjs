@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { TextDecoder } from "node:util";
 import { matchesPattern, patterns } from "../checks/check-private-references.mjs";
+import { missingReferencedFiles } from "./referenced-files.mjs";
 
 const privatePath =
   /(?:^|\/)(?:\.git|\.dads|docs\/private|testing-evidence|\.agents\/plans|\.cursor\/agent-friction)(?:\/|$)|(?:^|\/)(?:dad2\.md|\.env(?:\.(?!example$)[^/]+)?)$|\.validation\.zed\.yaml$/i;
@@ -90,5 +91,7 @@ export function auditPackage(root, entries, approvedLicense, privatePatterns, ap
   if (expected.size > 0) found.set("missing-packed-content", expected.size);
   if (!entries.some((entry) => entry.path === "LICENSE.md")) found.set("missing-mit-notice", 1);
   if (!declaredTargetsPresent(root, entries)) found.set("missing-package-entrypoint", 1);
+  const missingFiles = missingReferencedFiles(root, entries).length;
+  if (missingFiles > 0) found.set("missing-referenced-file", missingFiles);
   return [...found.entries()].sort(([left], [right]) => left.localeCompare(right));
 }

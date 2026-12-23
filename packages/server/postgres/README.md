@@ -102,7 +102,7 @@ const rows = await db
 - Always combine the result with the authorization predicate through `and`. An `or` join is parenthesized, so it cannot widen past it.
 - The map needs an entry for every field of the spec: a column, or a function from the clause to a predicate. A clause whose field is not mapped throws.
 - Values are bound parameters. `iLike` and `notILike` mean contains and does not contain, and `%`, `_`, and `\` in the value match literally. `escapeLikePattern` does the same for a pattern you write yourself.
-- A `NULL` matches `isEmpty` and `notILike`, and no other operator. `matchesFilters` in `@dads-framework/core/contract` does not match a missing value with `notILike`. Empty text counts as empty for a text field.
+- A `NULL` matches `isEmpty` and `notILike`, and no other operator. `matchesFilters` in `@dads-framework/core/contract` answers the same way. Empty text counts as empty for a text field.
 
 ## Versioned updates
 

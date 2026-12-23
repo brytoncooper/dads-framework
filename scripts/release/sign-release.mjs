@@ -2,14 +2,14 @@ import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import process from "node:process";
 import { URL, fileURLToPath } from "node:url";
-import { releaseSubjects, repositorySlug } from "./release-subjects.mjs";
+import { pinnedNpmRoot } from "./pinned-npm.mjs";
+import { RELEASE_WORKFLOW, releaseSubjects, repositorySlug } from "./release-subjects.mjs";
 import { normalizeReleaseScope } from "./release-version.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const npmVersion = "11.21.2";
 const issuer = "https://token.actions.githubusercontent.com";
 
 function parseArgs(argv) {
@@ -20,7 +20,7 @@ function parseArgs(argv) {
     if (arg === "--scope") {
       const value = argv[index + 1];
       if (!value || value.startsWith("-")) {
-        throw new Error("Expected --scope all|testing.");
+        throw new Error("Expected --scope all|framework|testing.");
       }
       scope = normalizeReleaseScope(value);
       index += 1;
@@ -33,7 +33,7 @@ function parseArgs(argv) {
   const [command, directory, npmInstall, expectedCommit, ...extra] = positional;
   if (!directory || !npmInstall || !["sign", "verify"].includes(command) || extra.length > 0) {
     throw new Error(
-      "Usage: sign-release.mjs sign|verify <release-dir> <npm-install-dir> [expected-commit-for-verify] [--scope all|testing]",
+      "Usage: sign-release.mjs sign|verify <release-dir> <npm-install-dir> [expected-commit-for-verify] [--scope all|framework|testing]",
     );
   }
   return { command, directory, npmInstall, expectedCommit, scope };
@@ -41,17 +41,12 @@ function parseArgs(argv) {
 
 async function main() {
   const { command, directory, npmInstall, expectedCommit, scope: requestedScope } = parseArgs(process.argv.slice(2));
-  const npmRoot = resolve(npmInstall);
-  const npmManifest = JSON.parse(readFileSync(join(npmRoot, "package.json"), "utf8"));
-  if (npmManifest.name !== "npm" || npmManifest.version !== npmVersion) {
-    throw new Error(`Use the pinned official npm@${npmVersion} distribution.`);
-  }
-  const loadNpm = createRequire(join(npmRoot, "package.json"));
+  const loadNpm = createRequire(join(pinnedNpmRoot(npmInstall), "package.json"));
   const { generateProvenance, verifyProvenance } = loadNpm("libnpmpublish/lib/provenance.js");
   const npa = loadNpm("npm-package-arg");
   const sigstore = loadNpm("sigstore");
   const repository = repositorySlug(root);
-  const workflow = ".github/workflows/release-artifacts.yml";
+  const workflow = RELEASE_WORKFLOW;
   const manifestPath = join(directory, "release.json");
   const manifest =
     command === "sign"

@@ -2,11 +2,12 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { expectedPackageVersion, isTestingReleasePackage, normalizeReleaseScope } from "./release-version.mjs";
+import { expectedPackageVersion, isInReleaseScope, normalizeReleaseScope } from "./release-version.mjs";
 import { releaseWorkspaces } from "./release-workspaces.mjs";
 
-const ALL_RELEASE_PACKAGE_COUNT = 31;
-const TESTING_RELEASE_PACKAGE_COUNT = 13;
+/** The one workflow that signs and publishes; npm trusts this filename by exact name. */
+export const RELEASE_WORKFLOW = ".github/workflows/release-artifacts.yml";
+const RELEASE_PACKAGE_COUNTS = Object.freeze({ all: 31, framework: 18, testing: 13 });
 
 function readJson(file) {
   return JSON.parse(readFileSync(file, "utf8"));
@@ -19,20 +20,29 @@ export function repositorySlug(root) {
   return match[1];
 }
 
-export function releaseSubjects(root, directory, scope = "all") {
+/** Every package name released under `scope`, checked against the approved inventory size. */
+export function releasePackageNames(root, scope = "all") {
   const normalizedScope = normalizeReleaseScope(scope);
-  const workspaces = releaseWorkspaces(root);
   const facade = readJson(join(root, "packages/testing/core/package.json"));
   const native = Object.keys(facade.optionalDependencies ?? {});
-  const selectedWorkspaces =
-    normalizedScope === "testing" ? workspaces.filter(({ name }) => isTestingReleasePackage(name)) : workspaces;
-  const expectedCount = normalizedScope === "testing" ? TESTING_RELEASE_PACKAGE_COUNT : ALL_RELEASE_PACKAGE_COUNT;
-  const expectedNames = new Set([...selectedWorkspaces.map(({ name }) => name), ...native]);
-  if (native.length !== 7 || expectedNames.size !== expectedCount) {
+  const names = new Set(
+    [...releaseWorkspaces(root).map(({ name }) => name), ...native].filter((name) =>
+      isInReleaseScope(name, normalizedScope),
+    ),
+  );
+  const expectedCount = RELEASE_PACKAGE_COUNTS[normalizedScope];
+  if (native.length !== 7 || names.size !== expectedCount) {
     throw new Error(
-      `Expected exactly ${expectedCount} release names for scope "${normalizedScope}", including seven native packages.`,
+      `Expected exactly ${expectedCount} release names for scope "${normalizedScope}" and seven native packages.`,
     );
   }
+  return names;
+}
+
+export function releaseSubjects(root, directory, scope = "all") {
+  const normalizedScope = normalizeReleaseScope(scope);
+  const expectedNames = releasePackageNames(root, normalizedScope);
+  const expectedCount = expectedNames.size;
   const archives = readdirSync(directory)
     .filter((name) => name.endsWith(".tgz"))
     .sort();

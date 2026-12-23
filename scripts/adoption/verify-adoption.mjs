@@ -15,10 +15,11 @@
 
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { parseArgs } from "node:util";
 import { releaseSubjects } from "../release/release-subjects.mjs";
 
 import { adoptionFixturesReceipt, createAdoptionFixtureTasks } from "./adoption-fixture-tasks.mjs";
-import { loadAdoptionPackages, packAdoptionPackages } from "./adoption-packing.mjs";
+import { loadAdoptionPackages, packAdoptionPackages, publishedTestingSources } from "./adoption-packing.mjs";
 import {
   createAdoptionWorkspace,
   createPhaseTimer,
@@ -38,9 +39,10 @@ const LABEL = "adoption proofs";
 
 async function main() {
   const root = process.cwd();
-  const [option, directory, ...extra] = process.argv.slice(2);
-  if (option && (option !== "--packed-directory" || !directory || extra.length)) {
-    throw new Error("Usage: verify-adoption.mjs [--packed-directory <release-dir>]");
+  const { values } = parseArgs({ options: { "packed-directory": { type: "string" }, scope: { type: "string" } } });
+  const { "packed-directory": directory, scope = "all" } = values;
+  if (directory === "" || !["all", "framework"].includes(scope) || (scope === "framework" && !directory)) {
+    throw new Error("Usage: verify-adoption.mjs [--packed-directory <release-dir> [--scope all|framework]]");
   }
   const timer = createPhaseTimer();
   const workspace = createAdoptionWorkspace("dads-adoption-");
@@ -65,8 +67,16 @@ async function main() {
     process.env.DADS_BOUNDARY_JOBS ??= String(concurrency.jobs);
     if (directory) {
       const packed = resolve(root, directory);
-      for (const { name, filename } of releaseSubjects(root, packed)) {
+      for (const { name, filename } of releaseSubjects(root, packed, scope)) {
         context.tarballs.set(name, join(packed, filename));
+      }
+      if (scope === "framework") {
+        await packAdoptionPackages({
+          context,
+          tarballRoot: workspace.tarballRoot,
+          jobs: concurrency.jobs,
+          sources: publishedTestingSources(packages),
+        });
       }
     } else {
       await packAdoptionPackages({

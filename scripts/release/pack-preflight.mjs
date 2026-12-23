@@ -9,8 +9,8 @@ import { loadPrivatePatterns } from "../checks/check-private-references.mjs";
 import { auditPackage } from "./artifact-policy.mjs";
 import { nativeArchiveTarget, verifyNativeExecutable } from "./native-executable.mjs";
 import {
-  isTestingReleasePackage,
   expectedPackageVersion,
+  isInReleaseScope,
   normalizeReleaseScope,
   testingReleaseVersion,
 } from "./release-version.mjs";
@@ -99,10 +99,9 @@ function scanWithGitleaks(target) {
 export function verifyReleaseArtifacts(root = repository, packageName, outputDirectory, scope = "all") {
   const normalizedScope = normalizeReleaseScope(scope);
   const testingVersion = testingReleaseVersion(root);
-  const workspaces = releaseWorkspaces(root);
-  const scopedWorkspaces =
-    normalizedScope === "testing" ? workspaces.filter(({ name }) => isTestingReleasePackage(name)) : workspaces;
-  const packages = scopedWorkspaces.map(({ name }) => name).filter((name) => !packageName || packageName === name);
+  const packages = releaseWorkspaces(root)
+    .map(({ name }) => name)
+    .filter((name) => isInReleaseScope(name, normalizedScope) && (!packageName || packageName === name));
   if (packages.length === 0) throw new Error("No eligible release workspace matches the request.");
 
   const privateFile = process.env.DADS_RELEASE_PRIVATE_PATTERNS;
@@ -115,8 +114,9 @@ export function verifyReleaseArtifacts(root = repository, packageName, outputDir
     const records = pack(root, packages, scratch);
     const expectedPackages = new Set(packages);
     const native = outputDirectory ? nativeRecords(outputDirectory, testingVersion) : [];
-    if (outputDirectory && native.length !== 7) {
-      throw new Error("Expected seven verified native archives in the release output directory.");
+    const expectedNative = normalizedScope === "framework" ? 0 : 7;
+    if (outputDirectory && native.length !== expectedNative) {
+      throw new Error(`Expected ${expectedNative} verified native archives in the release output directory.`);
     }
     let violations = 0;
     for (const [index, record] of [...records, ...native].entries()) {
@@ -171,7 +171,7 @@ export function parsePackPreflightArgs(argv) {
     } else if (arg === "--scope") {
       const value = argv[index + 1];
       if (!value || value.startsWith("-")) {
-        throw new Error("Expected --scope all|testing.");
+        throw new Error("Expected --scope all|framework|testing.");
       }
       scope = normalizeReleaseScope(value);
       index += 1;

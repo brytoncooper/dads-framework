@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { loadAdoptionPackages, packedFilename, tarballFor } from "./adoption-packing.mjs";
+import { loadAdoptionPackages, packedFilename, publishedTestingSources, tarballFor } from "./adoption-packing.mjs";
 
 test("packs published libraries and native binaries while leaving private migration history in the repo", (t) => {
   const root = mkdtempSync(join(tmpdir(), "adoption-inventory-"));
@@ -19,6 +19,18 @@ test("packs published libraries and native binaries while leaving private migrat
     writeFileSync(join(path, "package.json"), JSON.stringify(manifest));
   }
   assert.deepEqual([...loadAdoptionPackages(root).keys()].sort(), ["flags", "linux-binary"]);
+});
+
+test("a framework-only proof takes the testing packages from npm at their exact version", () => {
+  const packages = new Map([
+    ["@dads-framework/core", { manifest: { version: "0.7.1" } }],
+    ["@dads-framework/testing", { manifest: { version: "0.11.0" } }],
+    ["@dads-framework/testing-native-linux-x64-gnu", { manifest: { version: "0.11.0" } }],
+  ]);
+  assert.deepEqual(
+    [...publishedTestingSources(packages).values()],
+    ["@dads-framework/testing@0.11.0", "@dads-framework/testing-native-linux-x64-gnu@0.11.0"],
+  );
 });
 
 test("reads the tarball name npm reported", () => {

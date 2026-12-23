@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { parsePackPreflightArgs } from "./pack-preflight.mjs";
-import { releaseSubjects, repositorySlug } from "./release-subjects.mjs";
+import { RELEASE_WORKFLOW, releasePackageNames, releaseSubjects, repositorySlug } from "./release-subjects.mjs";
 import { testingSourceSteps } from "./verify-testing-source.mjs";
 import {
   TESTING_COMPANION_PACKAGES,
@@ -55,7 +55,47 @@ test("testing release version is decoupled from root framework version", (contex
   assert.equal(expectedPackageVersion(root, "@dads-framework/toolbox"), "0.6.5");
   assert.equal(normalizeReleaseScope(undefined), "all");
   assert.equal(normalizeReleaseScope("testing"), "testing");
-  assert.throws(() => normalizeReleaseScope("framework"), /Unsupported release scope/);
+  assert.equal(normalizeReleaseScope("framework"), "framework");
+  assert.throws(() => normalizeReleaseScope("nightly"), /Unsupported release scope/);
+});
+
+test("framework and testing scopes split the full inventory without overlap", () => {
+  const all = releasePackageNames(repoRoot, "all");
+  const framework = releasePackageNames(repoRoot, "framework");
+  const testing = releasePackageNames(repoRoot, "testing");
+  assert.deepEqual([all.size, framework.size, testing.size], [31, 18, 13]);
+  assert.deepEqual([...framework, ...testing].sort(), [...all].sort());
+  assert.ok([...framework].every((name) => !isTestingReleasePackage(name)));
+});
+
+test("releaseSubjects supports framework scope and rejects a testing tarball in it", (context) => {
+  const tarDir = mkdtempSync(join(tmpdir(), "dads-framework-subjects-"));
+  context.after(() => rmSync(tarDir, { recursive: true, force: true }));
+  const version = releaseVersion(repoRoot);
+  const repository = { type: "git", url: `git+https://github.com/${repositorySlug(repoRoot)}.git` };
+  const pack = (name, fields = {}) =>
+    createFakeTarball(tarDir, `${name.replace("@", "").replace("/", "-")}-${version}.tgz`, {
+      name,
+      version,
+      repository,
+      ...fields,
+    });
+  const names = [...releasePackageNames(repoRoot, "framework")];
+  for (const name of names) pack(name);
+  pack("@dads-framework/toolbox", {
+    dependencies: { "@dads-framework/access": version, "@dads-framework/testing": ">=0.6.9 <1.0.0" },
+  });
+
+  const subjects = releaseSubjects(repoRoot, tarDir, "framework");
+  assert.equal(subjects.length, 18);
+  const toolbox = subjects.find(({ name }) => name === "@dads-framework/toolbox");
+  // Testing packages are already on npm, so only in-scope packages order the waves.
+  assert.deepEqual(toolbox.dependencies, ["@dads-framework/access"]);
+  assert.equal(toolbox.wave, 2);
+
+  rmSync(join(tarDir, `dads-framework-core-${version}.tgz`));
+  pack("@dads-framework/testing", { version: testingReleaseVersion(repoRoot) });
+  assert.throws(() => releaseSubjects(repoRoot, tarDir, "framework"), /Unexpected package manifest/);
 });
 
 test("pack-preflight argument parser supports --scope testing and rejects invalid combinations", () => {
@@ -176,4 +216,22 @@ test("release workflows split facade build and pin gitleaks SHA-256 without weak
   assert.match(releaseWorkflow, /npm run verify -- --no-cache --require-receipt/);
   assert.match(releaseWorkflow, /9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c/);
   assert.doesNotMatch(releaseWorkflow, /actions\/setup-go/);
+});
+
+test("npm publishing is opt-in, main-only, and carries no npm token or environment", () => {
+  const workflow = readFileSync(join(repoRoot, RELEASE_WORKFLOW), "utf8");
+  const input = workflow.slice(workflow.indexOf("      publish:\n"), workflow.indexOf("\npermissions:"));
+  assert.match(input, /default: false/);
+  assert.match(input, /type: boolean/);
+
+  const job = workflow.slice(workflow.indexOf("\n  publish:\n"));
+  assert.match(job, /needs: \[sign\]/);
+  assert.match(job, /needs\.sign\.result == 'success' && inputs\.publish == true/);
+  assert.match(job, /github\.ref == 'refs\/heads\/main' && github\.event\.repository\.private == false/);
+  assert.match(job, /permissions:\n {6}contents: read\n {6}id-token: write\n/);
+  assert.match(job, /name: \$\{\{ needs\.sign\.outputs\.artifact \}\}/);
+  assert.match(job, /node scripts\/release\/publish-oidc\.mjs/);
+  // The trusted publishers name no environment, so the job must not declare one.
+  assert.doesNotMatch(workflow, /^ +environment:/m);
+  assert.doesNotMatch(workflow, /^ +registry-url:|secrets\.|^ +NODE_AUTH_TOKEN:/m);
 });

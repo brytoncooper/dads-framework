@@ -4,6 +4,17 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-22
+
+### Added
+
+- **`@dads-framework/http` optional `McpCaller.scopes`:** Added optional `scopes?: readonly string[]` to `McpCaller` and populated it on both `createMcpEndpoint` (from `grant.scopes`) and `serveMcpStdio` (from effective session scopes, omitting `scopes` from `McpStdioOptions["caller"]`), forwarded to both `isToolSetOn` and tool handlers.
+
+### Fixed
+
+- **`@dads-framework/ui` Vite 8 / Rolldown `pdfjs-dist` worker bundling:** Replaced the Vite-specific `?url` worker import in `pdfjs-document.ts` with a sibling `pdf.worker.min.mjs` asset copied during build (`new URL("./pdf.worker.min.mjs", import.meta.url).href`), eliminating the `UNLOADABLE_DEPENDENCY` crash in Vite 8 `vite dev` without requiring consumer `optimizeDeps` overrides while preserving same-origin, cross-origin CDN, 404 recovery, CSP main-thread fallback, and Node runtime support. (Vite 7 `vite dev` consumers should keep excluding `@dads-framework/ui` or `pdfjs-dist` from `optimizeDeps`.)
+- **`@dads-framework/ui` `DataTableColumnsMenu` middot separator:** Replaced `before:content-['·']` with an inline `<span aria-hidden="true">·</span>` so Tailwind v4's `dist/` scanner never drops the `"·"` separator in `"Settings · 2 Hidden"`, while preserving `aria-label="Settings, 2 Hidden"`.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

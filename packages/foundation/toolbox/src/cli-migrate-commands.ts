@@ -24,9 +24,10 @@ const SUPPORTED_TARGETS: Readonly<Record<string, MigrateTargetVersion>> = {
   "0.6.8": "0.6.8",
   "0.6.9": "0.6.9",
   "0.6.10": "0.6.10",
-  "0.7": "0.7.1",
+  "0.7": "0.7.2",
   "0.7.0": "0.7.0",
   "0.7.1": "0.7.1",
+  "0.7.2": "0.7.2",
 };
 
 export function migrateCommand(args: readonly string[], json: boolean): void {

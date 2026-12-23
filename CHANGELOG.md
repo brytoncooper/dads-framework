@@ -4,6 +4,14 @@ This file records notable changes to Dads Framework.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-12-22
+
+### Fixed
+
+- **`@dads-framework/core/contract` `notILike` NULL parity:** `matchesFilters` now treats `null` and `undefined` as matching `notILike`, matching Postgres `compileFilters` (`("col" is null or "col" not ilike $1 escape '\\')`).
+- **`@dads-framework/http` & `@dads-framework/core` hostile-error and bigint validation hardening:** Hardened `describeException`, `mapErrorToHttpResponse`, `installErrorHandling`, and `withDeadline` (`toError`, `drainOrphan`) against throwing getters, hostile `Proxy` traps, failing loggers, and failing diagnostics reporters across both raw and typed routes; fixed `RequestValidationError` to serialize Zod `bigint`-bounded validation issues into `400 VALIDATION_FAILED` while preserving `Date`, `URL`, and `toJSON()` values.
+- **Release preflight referenced-asset check & `@dads-framework/postgres` test helper asset:** `scripts/release/artifact-policy.mjs` now verifies that every static relative import and `new URL("./...", import.meta.url)` asset referenced by shipped JS exists in the packed tarball, and `@dads-framework/postgres` now copies `hold-shared-test-postgres.mjs` alongside its compiled output.
+
 ## [0.7.1] - 2026-12-22
 
 ### Added

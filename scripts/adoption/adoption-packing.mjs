@@ -9,6 +9,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
+import { isTestingReleasePackage } from "../release/release-version.mjs";
 import { runAdoptionTasks } from "./adoption-task-runner.mjs";
 
 /**
@@ -38,15 +39,21 @@ export function loadAdoptionPackages(root) {
   return packages;
 }
 
-export async function packAdoptionPackages({ context, tarballRoot, jobs }) {
-  const tasks = [...context.packages].map(([packageName, { directory }]) => ({
+/** What `npm pack` is given per package: its workspace directory unless `sources` says otherwise. */
+export async function packAdoptionPackages({
+  context,
+  tarballRoot,
+  jobs,
+  sources = new Map([...context.packages].map(([packageName, { directory }]) => [packageName, directory])),
+}) {
+  const tasks = [...sources].map(([packageName, source]) => ({
     name: `pack ${packageName}`,
     run: (transcript) =>
       context.time("pack", async () => {
         // Pack by directory: the native platform packages are not npm workspaces.
         const entry = await transcript.run(
           "npm",
-          ["pack", directory, "--json", "--pack-destination", tarballRoot, "--loglevel=error"],
+          ["pack", source, "--json", "--pack-destination", tarballRoot, "--loglevel=error"],
           { cwd: context.root },
         );
         context.tarballs.set(packageName, join(tarballRoot, packedFilename(packageName, entry.stdout)));
@@ -54,6 +61,18 @@ export async function packAdoptionPackages({ context, tarballRoot, jobs }) {
   }));
   await runAdoptionTasks({ tasks, jobs, label: "pack" });
   return context.tarballs;
+}
+
+/**
+ * The testing packages exactly as npm serves them. A framework-only release
+ * does not rebuild them, so its proof installs the version adopters will get.
+ */
+export function publishedTestingSources(packages) {
+  return new Map(
+    [...packages]
+      .filter(([packageName]) => isTestingReleasePackage(packageName))
+      .map(([packageName, { manifest }]) => [packageName, `${packageName}@${manifest.version}`]),
+  );
 }
 
 export function packedFilename(packageName, output) {

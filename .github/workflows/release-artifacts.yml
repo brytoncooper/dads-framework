@@ -4,13 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: "Release track to prepare: all (31 packages) or testing (13 testing packages)"
+        description: "Release track: all (31 packages), framework (18, no native builds), or testing (13)"
         required: false
         default: "all"
         type: choice
         options:
           - all
+          - framework
           - testing
+      publish:
+        description: "Publish the signed packages to npm. Leave off to prepare artifacts only."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -21,7 +27,7 @@ concurrency:
 
 jobs:
   native:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private == false
+    if: github.ref == 'refs/heads/main' && github.event.repository.private == false && inputs.scope != 'framework'
     uses: ./.github/workflows/testing-native-release.yml
 
   verify-source:
@@ -54,6 +60,10 @@ jobs:
 
   collect:
     needs: [native, verify-source]
+    # A framework release skips the native builds, and a skipped need would skip this job too.
+    if: >-
+      !cancelled() && needs.verify-source.result == 'success' &&
+      (needs.native.result == 'success' || (inputs.scope == 'framework' && needs.native.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -84,6 +94,7 @@ jobs:
           name: dads-testing-facade-${{ github.run_attempt }}
           path: ${{ runner.temp }}/facade-release
       - uses: actions/download-artifact@v4
+        if: inputs.scope != 'framework'
         with:
           pattern: dads-testing-native-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-release
@@ -114,12 +125,14 @@ jobs:
             npm run build
           fi
           mkdir "$RELEASE_DIR"
-          node scripts/release/collect-native-release.mjs "$NATIVE_DIR" "$RELEASE_DIR"
+          if [[ "$RELEASE_SCOPE" != "framework" ]]; then
+            node scripts/release/collect-native-release.mjs "$NATIVE_DIR" "$RELEASE_DIR"
+          fi
           node scripts/release/pack-preflight.mjs --scope "$RELEASE_SCOPE" --output "$RELEASE_DIR"
           if [[ "$RELEASE_SCOPE" == "testing" ]]; then
             node scripts/testing/verify-testing-package.mjs --packed-directory "$RELEASE_DIR"
           else
-            node scripts/adoption/verify-adoption.mjs --packed-directory "$RELEASE_DIR"
+            node scripts/adoption/verify-adoption.mjs --packed-directory "$RELEASE_DIR" --scope "$RELEASE_SCOPE"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -131,8 +144,11 @@ jobs:
 
   sign:
     needs: collect
+    if: ${{ !cancelled() && needs.collect.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      artifact: dads-npm-release-${{ inputs.scope || 'all' }}-${{ github.sha }}-${{ github.run_attempt }}
     permissions:
       contents: read
       id-token: write
@@ -161,3 +177,41 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  # npm trusts this repository, workflow filename, and the protected `release` environment.
+  # Changing `environment:` here requires recreating every trusted publisher.
+  publish:
+    needs: [sign]
+    if: >-
+      !cancelled() && needs.sign.result == 'success' && inputs.publish == true &&
+      github.ref == 'refs/heads/main' && github.event.repository.private == false
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # No registry-url: it would write an .npmrc that expects NODE_AUTH_TOKEN.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      # The name comes from the signing attempt, so re-running only this job
+      # publishes the same signed archives instead of looking for a rebuild.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/npm-release
+      - name: Publish with npm trusted publishing
+        env:
+          RELEASE_DIR: ${{ runner.temp }}/npm-release
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/npm-publishing" --registry=https://registry.npmjs.org/ --ignore-scripts --no-audit --no-fund --save-exact npm@11.21.2
+          node scripts/release/publish-oidc.mjs "$RELEASE_DIR" "$RUNNER_TEMP/npm-publishing/node_modules/npm"

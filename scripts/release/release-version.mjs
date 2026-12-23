@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/;
-const RELEASE_SCOPES = new Set(["all", "testing"]);
+const RELEASE_SCOPES = new Set(["all", "framework", "testing"]);
 export const TESTING_FACADE_PACKAGE = "@dads-framework/testing";
 const TESTING_NATIVE_PREFIX = "@dads-framework/testing-native-";
 /** JavaScript packages released with the testing facade and versioned from packages/testing/core. */
@@ -45,9 +45,14 @@ export function expectedPackageVersion(root, name) {
   return isTestingReleasePackage(name) ? testingReleaseVersion(root) : releaseVersion(root);
 }
 
+/** The testing packages version separately, so "framework" is exactly everything else. */
+export function isInReleaseScope(name, scope) {
+  return scope === "all" || isTestingReleasePackage(name) === (scope === "testing");
+}
+
 export function normalizeReleaseScope(scope = "all") {
   if (!RELEASE_SCOPES.has(scope)) {
-    throw new Error(`Unsupported release scope "${String(scope)}". Expected "all" or "testing".`);
+    throw new Error(`Unsupported release scope "${String(scope)}". Expected "all", "framework", or "testing".`);
   }
   return scope;
 }

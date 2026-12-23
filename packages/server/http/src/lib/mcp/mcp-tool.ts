@@ -12,6 +12,8 @@ import type { Audience, AudienceRequirement } from "../audience.js";
 export type McpCaller = Readonly<{
   subject: SubjectRef;
   requestId: string;
+  /** The OAuth scopes granted to this caller. Absent when the caller did not carry a scope list. */
+  scopes?: readonly string[];
   /**
    * The OAuth client the person connected (Claude, ChatGPT, or any MCP
    * client): its registered client id. Every audit row a tool writes names

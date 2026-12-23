@@ -134,6 +134,7 @@ function callerOf(grant: McpBearerGrant, requestId: string): McpCaller {
   return {
     subject: { type: "user", id: grant.userId },
     requestId,
+    scopes: grant.scopes,
     ...(grant.clientId === undefined ? {} : { clientId: grant.clientId }),
     ...(grant.clientName === undefined ? {} : { clientName: grant.clientName }),
     ...(grant.clientRedirectUris === undefined ? {} : { clientRedirectUris: grant.clientRedirectUris }),

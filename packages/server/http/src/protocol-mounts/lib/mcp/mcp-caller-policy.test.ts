@@ -119,4 +119,37 @@ describe("MCP tool set audience", () => {
     expect(asked).toEqual([undefined, "platform-staff"]);
     expect(answer.body).toContain("ops_restart");
   });
+
+  it("hands caller.scopes to both isToolSetOn and tools from the bearer grant", async () => {
+    const seenByPolicy: (readonly string[] | undefined)[] = [];
+    const listed = await ask(
+      { scopes: ["notes", "read:extra"] },
+      "tools/list",
+      {},
+      {
+        isToolSetOn: (_toolSet, caller) => {
+          seenByPolicy.push(caller.scopes);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    expect(listed.status).toBe(200);
+    expect(seenByPolicy).toEqual([["notes", "read:extra"]]);
+
+    seenByPolicy.length = 0;
+    const called = await ask(
+      { scopes: ["notes", "read:extra"] },
+      "tools/call",
+      { name: "notes_list" },
+      {
+        isToolSetOn: (_toolSet, caller) => {
+          seenByPolicy.push(caller.scopes);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    expect(called.status).toBe(200);
+    expect(seenByPolicy).toEqual([["notes", "read:extra"]]);
+    expect(callers[0]?.scopes).toEqual(["notes", "read:extra"]);
+  });
 });

@@ -129,6 +129,27 @@ describe("serveMcpStdio: protocol", () => {
     expect(JSON.stringify(answers[0])).not.toContain("broken");
     expect(answers[1]).toMatchObject({ id: 2, error: { code: -32600 } });
   });
+
+  it("populates caller.scopes for both isToolSetOn and tool handlers", async () => {
+    callers.length = 0;
+    const seenByPolicy: (readonly string[] | undefined)[] = [];
+    await session([rpc(1, "tools/list"), call(2, "echo", { text: "scoped" })], {
+      scopes: ["notes", "extra"],
+      isToolSetOn: (_toolSet, caller) => {
+        seenByPolicy.push(caller.scopes);
+        return Promise.resolve(true);
+      },
+    });
+    expect(seenByPolicy).toEqual([
+      ["notes", "extra"],
+      ["notes", "extra"],
+    ]);
+    expect(callers[0]?.scopes).toEqual(["notes", "extra"]);
+
+    callers.length = 0;
+    await session([call(1, "echo", { text: "default-scopes" })]);
+    expect(callers[0]?.scopes).toEqual(["notes", "ops"]);
+  });
 });
 
 describe("serveMcpStdio: framing", () => {

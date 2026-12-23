@@ -382,7 +382,7 @@ It prints `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"H
 - Each message is one line of JSON. Stdout carries answers only, so send logs to stderr.
 - Requests run one at a time in arrival order. A slow tool delays everything behind it, a `ping` included.
 - A line that is not JSON, not JSON-RPC, a batch, or longer than `maxRequestBytes` (default 1 MiB) gets a JSON-RPC error, and the session continues.
-- `scopes` defaults to every tool set's scope. Pass a shorter list to withhold tools.
+- `scopes` defaults to every tool set's scope and is forwarded on `caller.scopes` to both `isToolSetOn` and tool handlers. Pass a shorter list to withhold tools.
 - `input` and `output` default to `process.stdin` and `process.stdout`.
 - The promise resolves when the client closes stdin or stops reading stdout, after the request in flight. It never exits the process, so close your database and other resources after it.
 

@@ -122,7 +122,7 @@ describe("DataTable Columns menu", () => {
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Carrier" }));
 
     expect(headerNames()).not.toContain("Carrier");
-    expect(screen.getByRole("button", { name: "Settings, 1 Hidden" }).textContent).toBe("Settings1 Hidden");
+    expect(screen.getByRole("button", { name: "Settings, 1 Hidden" }).textContent).toBe("Settings·1 Hidden");
     expect(JSON.parse(window.localStorage.getItem(VISIBILITY_KEY) ?? "{}")).toEqual({
       carrier: false,
     });

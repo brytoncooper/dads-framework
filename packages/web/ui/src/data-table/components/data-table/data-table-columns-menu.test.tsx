@@ -145,6 +145,21 @@ describe("DataTable Settings menu", () => {
     expect(headerNames()).toContain("Carrier");
   });
 
+  it("shows a visible middot separator alongside the hidden column count while preserving its accessible name", () => {
+    render(<LoadsTable />);
+    openSettingsMenu();
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Carrier" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Customer" }));
+
+    const settingsButton = screen.getByRole("button", { name: "Settings, 2 Hidden" });
+    const badge = settingsButton.querySelector("[data-slot='data-table-columns-hidden-count']");
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent).toBe("·2 Hidden");
+    expect(badge?.className).not.toContain("content-");
+    const separator = badge?.querySelector("span[aria-hidden='true']");
+    expect(separator?.textContent).toBe("·");
+  });
+
   it("restores every hidden column from Reset Layout", () => {
     render(<LoadsTable />);
     openSettingsMenu();

@@ -1,6 +1,6 @@
 {
   "name": "@dads-framework/toolbox",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -25,7 +25,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@dads-framework/access": "0.7.0",
+    "@dads-framework/access": "0.7.1",
     "@dads-framework/testing": ">=0.6.9 <1.0.0",
     "typescript": "6.0.3",
     "zod": "^4.4.3"

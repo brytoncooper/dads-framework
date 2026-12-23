@@ -20,7 +20,7 @@ The package also provides namespaced channel names, request ID and API path help
 
 ## Diagnostics
 
-`describeException` returns the fault's `type`, `message`, `stack`, and `fingerprint`, and up to four `causes`, nearest first. An error with a Postgres SQLSTATE also carries `postgres: { code, constraint? }`. The driver's `detail` is never read, because it quotes row values. Causes do not affect the fingerprint. The `log` driver writes `causes` and `postgres` when present; the `sentry` driver sends the chain as linked exceptions with `[code=…, constraint=…]` after the message.
+`describeException` returns the fault's `type`, `message`, `stack`, and `fingerprint`, and up to four `causes`, nearest first. An error with a Postgres SQLSTATE also carries `postgres: { code, constraint? }`. The driver's `detail` is never read, because it quotes row values. Causes do not affect the fingerprint. It never throws: when a getter or `Proxy` trap on the error does, an unreadable `type` is `UnreadableError`, an unreadable `message` is empty, an unreadable `stack` is absent, and an unreadable cause is left out. The `log` driver writes `causes` and `postgres` when present; the `sentry` driver sends the chain as linked exceptions with `[code=…, constraint=…]` after the message.
 
 ## Cross-domain references
 

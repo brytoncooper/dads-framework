@@ -21,8 +21,8 @@ const MAX_CONSTRAINT = 200;
  * application errors spell their own identifiers.
  */
 export function postgresErrorMetadata(error: unknown): PostgresErrorMetadata | undefined {
-  if (!(error instanceof Error)) return undefined;
   try {
+    if (!(error instanceof Error)) return undefined;
     const code = "code" in error ? error.code : undefined;
     if (typeof code !== "string" || !SQLSTATE.test(code)) return undefined;
     const constraint = "constraint" in error ? error.constraint : undefined;

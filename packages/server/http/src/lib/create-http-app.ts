@@ -10,7 +10,8 @@ import { AuthorizationWarningFaults } from "./request-log/authorization-warning-
 import { captureRequestRecord } from "./request-log/capture-request-record.js";
 import type { RequestLogSink } from "./request-log/request-log-sink.js";
 import { enterAnonymousRequestActor } from "./request-pipeline/carry-audit-actor.js";
-import { type ErrorHandlingOptions, installErrorHandling } from "./request-pipeline/error-handler.js";
+import { installErrorHandling } from "./request-pipeline/error-handler.js";
+import type { ErrorHandlingOptions } from "./request-pipeline/record-unexpected-failure.js";
 import { resolveRequestId } from "./request-pipeline/request-id.js";
 import { enterRequestOrigin } from "./request-pipeline/request-origin.js";
 import { beginRequestTrace, type RequestTrace } from "./request-pipeline/request-trace.js";

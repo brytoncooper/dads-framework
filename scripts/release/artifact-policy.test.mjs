@@ -86,3 +86,61 @@ test("a retained held-back declaration blocks the entire packed candidate", (t) 
   });
   assert.deepEqual(auditPackage(root, entries, notice, []), [["held-back-api-surface", 1]]);
 });
+
+const viewer = {
+  "LICENSE.md": notice,
+  "package.json": JSON.stringify({ exports: { ".": "./dist/index.js" } }),
+  "dist/index.js": 'export { open } from "./viewer/document.js";',
+  "dist/viewer/document.js": [
+    'import "./pdf-viewer.css";',
+    'export const open = new URL("./pdf.worker.min.mjs", import.meta.url).href;',
+  ].join("\n"),
+  "dist/viewer/pdf-viewer.css": ".page {}",
+  "dist/viewer/pdf.worker.min.mjs": "export const WorkerMessageHandler = {};",
+};
+
+test("a package holding every file its JavaScript refers to passes", (t) => {
+  const { root, entries } = packageFixture(t, viewer);
+  assert.deepEqual(auditPackage(root, entries, notice, []), []);
+});
+
+for (const missing of ["dist/viewer/pdf-viewer.css", "dist/viewer/pdf.worker.min.mjs", "dist/viewer/document.js"]) {
+  test(`a package without the ${missing} its JavaScript refers to is refused`, (t) => {
+    const files = Object.fromEntries(Object.entries(viewer).filter(([path]) => path !== missing));
+    const { root, entries } = packageFixture(t, files);
+    assert.deepEqual(auditPackage(root, entries, notice, []), [["missing-referenced-file", 1]]);
+  });
+}
+
+test("dynamic imports, query suffixes and paths out of the package are resolved as references", (t) => {
+  const { root, entries } = packageFixture(t, {
+    "LICENSE.md": notice,
+    "package.json": "{}",
+    "dist/index.js": [
+      'import icon from "./icon.svg?url";',
+      'export const later = () => import("./later.js");',
+      'export * from "../../outside.js";',
+    ].join("\n"),
+    "dist/icon.svg": "<svg/>",
+  });
+  assert.deepEqual(auditPackage(root, entries, notice, []), [["missing-referenced-file", 2]]);
+});
+
+test("templates, comments, package imports, directories and workspace probes are not references", (t) => {
+  const { root, entries } = packageFixture(t, {
+    "LICENSE.md": notice,
+    "package.json": "{}",
+    "dist/index.js": [
+      'import { join } from "node:path";',
+      '// import "./commented.css";',
+      'export const template = `import "./generated.css"; new URL("./generated.mjs", import.meta.url);`;',
+      'export const workspace = new URL("../../../../", import.meta.url);',
+      'export const project = new URL("../../dads.project.json", import.meta.url);',
+      'export const here = new URL("./assets/", import.meta.url);',
+      'export const api = new URL("./orders", "https://example.test/");',
+      "export const chosen = (name) => new URL(name, import.meta.url);",
+      "export { join };",
+    ].join("\n"),
+  });
+  assert.deepEqual(auditPackage(root, entries, notice, []), []);
+});

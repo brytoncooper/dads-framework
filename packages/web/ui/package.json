@@ -140,7 +140,7 @@
     "build": "tsc -b && node ../../../scripts/build/copy-source-assets.mjs",
     "test": "vitest run",
     "test:integration": "VITEST_TIER=integration vitest run",
-    "typecheck": "tsc -b --pretty false"
+    "typecheck": "tsc -b --pretty false && node ../../../scripts/build/copy-source-assets.mjs"
   },
   "license": "MIT",
   "author": "Bryton Cooper",

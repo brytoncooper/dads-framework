@@ -12,6 +12,9 @@ const spec = filterSpec({
   tag: filterField.text(),
 });
 
+const textSpec = filterSpec({ name: filterField.text() });
+const choiceSpec = filterSpec({ status: filterField.enum(z.enum(["OPEN", "CLOSED"])) });
+
 type Row = {
   readonly name: string | null;
   readonly status: "OPEN" | "CLOSED";
@@ -74,10 +77,37 @@ describe("matchesFilters", () => {
     expect(matches(row, failing)).toBe(false);
   });
 
-  it("matches a missing value only as empty, never through a negated comparison", () => {
-    expect(matches(blank, "name.isEmpty*dueDate.isEmpty*quantity.isEmpty")).toBe(true);
-    for (const filters of ["name.ne.x", "name.notILike.x", "dueDate.ne.2026-11-06", "quantity.ne.1", "tag.ne.x"]) {
+  it("matches a missing value only as empty and as not containing text", () => {
+    expect(matches(blank, "name.isEmpty*dueDate.isEmpty*quantity.isEmpty*name.notILike.x")).toBe(true);
+    for (const filters of ["name.ne.x", "dueDate.ne.2026-11-06", "quantity.ne.1", "tag.ne.x"]) {
       expect(matches(blank, filters), filters).toBe(false);
+    }
+  });
+
+  // The Postgres side of the same table is `compileColumnClause`, where only
+  // `notILike` compiles to `column is null or …`.
+  it.each([
+    { name: null, notILike: true, iLike: false, eq: false, ne: false },
+    { name: undefined, notILike: true, iLike: false, eq: false, ne: false },
+    { name: "", notILike: true, iLike: false, eq: false, ne: true },
+    { name: "Big ACME Feeds", notILike: false, iLike: true, eq: false, ne: true },
+    { name: "acme", notILike: false, iLike: true, eq: true, ne: false },
+    { name: "Other Feeds", notILike: true, iLike: false, eq: false, ne: true },
+  ])("answers text comparisons with acme for $name as Postgres does", ({ name, ...expected }) => {
+    const answers = Object.fromEntries(
+      Object.keys(expected).map((operator) => [
+        operator,
+        matchesFilters({ name }, textSpec.parse(`name.${operator}.acme`), "and", {
+          name: (candidate) => candidate.name,
+        }),
+      ]),
+    );
+    expect(answers).toEqual(expected);
+  });
+
+  it("matches no choice comparison on a missing value, negated ones included", () => {
+    for (const filters of ["status.OPEN", "status.ne.OPEN", "status.OPEN,CLOSED", "status.notInArray.OPEN,CLOSED"]) {
+      expect(matchesFilters({}, choiceSpec.parse(filters), "and", { status: () => null }), filters).toBe(false);
     }
   });
 

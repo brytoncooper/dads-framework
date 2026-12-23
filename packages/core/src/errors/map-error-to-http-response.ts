@@ -30,21 +30,32 @@ const KIND_TO_STATUS: Record<DomainErrorKind, number> = {
   conflict: 409,
 };
 
+/** Looked up by whatever `kind` turns out to hold at runtime. */
+const STATUS_BY_KIND: ReadonlyMap<unknown, number> = new Map(Object.entries(KIND_TO_STATUS));
+
+/** Never throws: an error whose properties cannot be read is an unknown one. */
 export function mapErrorToHttpResponse(error: unknown, requestId: string): HttpErrorResponse {
-  if (error instanceof DomainError) {
+  return mapDomainError(error) ?? maskedResponse(requestId);
+}
+
+/** Null for anything but a readable `DomainError`. Each property is read once. */
+function mapDomainError(error: unknown): HttpErrorResponse | null {
+  try {
+    if (!(error instanceof DomainError)) return null;
+    const { kind, code, message, details } = error;
+    const status = STATUS_BY_KIND.get(kind);
+    if (status === undefined) return null;
     return {
-      status: KIND_TO_STATUS[error.kind],
-      body: {
-        error: {
-          code: error.code,
-          message: error.message,
-          ...(error.details ? { details: error.details } : {}),
-        },
-      },
+      status,
+      body: { error: { code, message, ...(details ? { details } : {}) } },
       unexpected: false,
     };
+  } catch {
+    return null;
   }
+}
 
+function maskedResponse(requestId: string): HttpErrorResponse {
   return {
     status: 500,
     body: {

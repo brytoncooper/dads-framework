@@ -5,7 +5,8 @@ matching human messages. Use `Result` when the caller needs to handle success
 and failure explicitly. Construct a `DomainError` with `notFound`, `conflict`,
 `validation`, or `forbidden` when the boundary owns failure handling. The
 `@dads-framework/core/errors/map-error-to-http-response` export maps each error kind
-to its HTTP status and envelope.
+to its HTTP status and envelope. It never throws: an error it cannot read gets the
+same masked 500 as an unknown one.
 
 ## Version conflicts
 

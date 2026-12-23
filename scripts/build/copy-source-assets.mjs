@@ -1,9 +1,10 @@
-// Copies the non-TypeScript files a package's source imports (stylesheets,
-// images, declaration augmentations) from `src/` to `dist/`, keeping their
-// relative paths, so the emitted JavaScript finds them. `tsc` emits only
-// JavaScript and declarations. Also copies `pdfjs-dist`'s ES-module worker
-// alongside `pdfjs-document.js` for `@dads-framework/ui` so Vite 8 / Rolldown
-// and Node load it via a standard relative `new URL(..., import.meta.url)`.
+// Copies the non-TypeScript files a package's source refers to (stylesheets,
+// images, declaration augmentations, plain `.mjs` scripts) from `src/` to
+// `dist/`, keeping their relative paths, so the emitted JavaScript finds them.
+// `tsc` emits only JavaScript and declarations. Also copies `pdfjs-dist`'s
+// ES-module worker alongside `pdfjs-document.js` for `@dads-framework/ui` so
+// Vite 8 / Rolldown and Node load it via a standard relative
+// `new URL(..., import.meta.url)`.
 //
 // Usage: node scripts/build/copy-source-assets.mjs [packageDirectory...]
 // With no arguments it copies for the package in the working directory.
@@ -12,7 +13,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
 
-const ASSET = /\.(?:css|svg|png|d\.ts)$/;
+const ASSET = /\.(?:css|svg|png|mjs|d\.ts)$/;
 const PDFJS_DOCUMENT_REL = join("overlays", "components", "attachment-viewer", "pdf", "pdfjs-document.ts");
 const PDFJS_WORKER_OUT_REL = join("overlays", "components", "attachment-viewer", "pdf", "pdf.worker.min.mjs");
 
